@@ -1,0 +1,23 @@
+{
+  "name": "학습지 선생님",
+  "short_name": "학습지 선생님",
+  "start_url": "./?teacher",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f8fc",
+  "theme_color": "#2fa86b",
+  "icons": [
+    {
+      "src": "icon-teacher.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-teacher.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
