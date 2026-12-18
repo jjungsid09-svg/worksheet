@@ -80,7 +80,7 @@
   .group-head{font-weight:800;font-size:13px;margin:16px 0 6px;}
 
   /* 학습지 페이지 + 칸 */
-  .sheet{display:flex;flex-direction:column;gap:14px;align-items:center;}
+  .sheet{position:relative;display:flex;flex-direction:column;gap:14px;align-items:center;}
   .page{position:relative;width:100%;background:#fff;box-shadow:0 3px 14px rgba(20,30,60,.14);border-radius:4px;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:pan-y;}
   .page img{display:block;width:100%;height:auto;pointer-events:none;-webkit-user-drag:none;}
   .page-no{position:absolute;left:8px;bottom:6px;font-size:11px;color:#aab;font-weight:700;}
@@ -101,6 +101,12 @@
   .note-item{display:flex;gap:8px;align-items:flex-start;font-size:14px;line-height:1.6;padding:8px 10px;border-radius:8px;background:#fff5f4;border:1px solid #f6d3cf;margin-bottom:6px;}
   .note-item .n{flex:none;min-width:22px;height:22px;border-radius:11px;background:var(--red);color:#fff;font-size:12px;font-weight:800;display:flex;align-items:center;justify-content:center;}
   .overall{background:#fff8f0;border:1px solid #f3ddc0;border-radius:10px;padding:12px 14px;white-space:pre-wrap;line-height:1.7;font-size:14px;}
+  /* 칸 바로 아래 말풍선 */
+  .pop{position:absolute;z-index:30;width:min(440px, calc(100% - 8px));background:var(--card);border:2px solid #f0a500;border-radius:12px;padding:10px 12px;box-shadow:0 6px 22px rgba(30,40,80,.22);font-size:14px;line-height:1.6;}
+  .pop::before{content:'';position:absolute;top:-9px;left:var(--ax,16px);width:14px;height:14px;background:var(--card);border-left:2px solid #f0a500;border-top:2px solid #f0a500;transform:rotate(45deg);}
+  .pop.note-pop{border-color:var(--red);background:#fff5f4;pointer-events:none;}
+  .pop.note-pop::before{border-color:var(--red);background:#fff5f4;}
+  .student-notes .note-item{cursor:pointer;}
 
   /* 선생님 칸 그리기 */
   .editor .page{cursor:crosshair;touch-action:none;}
@@ -315,8 +321,19 @@ function buildSheet(container, sheet, pages, opts){
 }
 function notesListHtml(sheet, notes){
   const boxes = orderedBoxes(sheet.boxes);
-  const items = boxes.map((b,i) => notes[b.id] ? `<div class="note-item"><span class="n">${i+1}</span><span>${esc(notes[b.id])}</span></div>` : '').join('');
+  const items = boxes.map((b,i) => notes[b.id] ? `<div class="note-item" data-id="${b.id}"><span class="n">${i+1}</span><span>${esc(notes[b.id])}</span></div>` : '').join('');
   return items;
+}
+// 칸 바로 아래에 말풍선 띄우기
+function placePop(container, boxEl, pop, scroll){
+  container.appendChild(pop);
+  const c = container.getBoundingClientRect(), b = boxEl.getBoundingClientRect();
+  const w = pop.offsetWidth;
+  const left = Math.max(4, Math.min(b.left - c.left, c.width - w - 4));
+  pop.style.left = left + 'px';
+  pop.style.top = (b.bottom - c.top + 10) + 'px';
+  pop.style.setProperty('--ax', Math.max(10, Math.min(w - 26, b.left - c.left - left + 10)) + 'px');
+  if(scroll){ const r = pop.getBoundingClientRect(); if(r.bottom > innerHeight - 8) window.scrollBy({ top: r.bottom - innerHeight + 16, behavior: 'smooth' }); }
 }
 
 /* ====================== 학생 ====================== */
@@ -401,9 +418,9 @@ async function renderDo(){
       ${status}
       ${!locked ? `<div class="muted">파란 점선 칸을 누르면 글을 쓸 수 있어요. 글이 길면 글씨가 저절로 작아져요.</div>` : ''}
     </div>
+    ${Object.keys(notes).length ? `<div class="card pending-card"><h2 style="font-size:16px;">✏️ 선생님 첨삭 (${Object.keys(notes).length}개)</h2><div class="muted" style="margin-bottom:8px;">첨삭을 누르면 그 칸으로 가요. 빨간 칸을 누르면 칸 바로 아래에도 첨삭이 보여요.</div><div class="student-notes">${notesListHtml(sheet, notes)}</div>${sub.comment ? `<div class="overall" style="margin-top:8px;">${esc(sub.comment)}</div>` : ''}</div>`
+      : (sub && sub.comment && (sub.teacherSent || sub.teacherDone) ? `<div class="card"><h2 style="font-size:16px;">👩‍🏫 선생님 한마디</h2><div class="overall">${esc(sub.comment)}</div></div>` : '')}
     <div id="sheetBox"></div>
-    ${Object.keys(notes).length ? `<div class="card" style="margin-top:16px;"><h2 style="font-size:16px;color:var(--red);">✏️ 선생님 첨삭</h2>${notesListHtml(sheet, notes)}${sub.comment ? `<div class="overall" style="margin-top:8px;">${esc(sub.comment)}</div>` : ''}</div>`
-      : (sub && sub.comment && (sub.teacherSent || sub.teacherDone) ? `<div class="card" style="margin-top:16px;"><h2 style="font-size:16px;">👩‍🏫 선생님 한마디</h2><div class="overall">${esc(sub.comment)}</div></div>` : '')}
     ${!locked ? `
     <div class="card" style="margin-top:16px;">
       <div class="row">
@@ -414,9 +431,28 @@ async function renderDo(){
     </div>` : ''}
   `;
   document.getElementById('backBtn').onclick = () => { state.view='info'; render(); };
-  buildSheet(document.getElementById('sheetBox'), sheet, pages, {
+  const sb = document.getElementById('sheetBox');
+  const { numOf } = buildSheet(sb, sheet, pages, {
     mode: locked ? 'view' : 'edit', answers: working, notes,
     onInput: (id, v) => { working[id] = v; scheduleAutosave(); }
+  });
+  // 첨삭 받은 칸을 누르면 칸 바로 아래에 첨삭 말풍선
+  const showNote = id => {
+    sb.querySelectorAll('.pop').forEach(p => p.remove());
+    if(!id || !notes[id]) return;
+    const boxEl = sb.querySelector(`.box[data-id="${id}"]`); if(!boxEl) return;
+    const pop = document.createElement('div'); pop.className = 'pop note-pop';
+    pop.innerHTML = `<b style="color:var(--red);">✏️ ${numOf[id]}번 첨삭</b> ${esc(notes[id])}`;
+    placePop(sb, boxEl, pop, false);
+  };
+  sb.querySelectorAll('.box textarea').forEach(t => {
+    const id = t.parentElement.dataset.id;
+    t.addEventListener('focus', () => showNote(id));
+    t.addEventListener('blur', () => showNote(null));
+  });
+  document.querySelectorAll('.student-notes .note-item').forEach(it => it.onclick = () => {
+    const t = sb.querySelector(`.box[data-id="${it.dataset.id}"] textarea`); if(!t) return;
+    t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.focus({ preventScroll: true });
   });
   if(locked) return;
 
@@ -807,10 +843,9 @@ async function renderTReview(){
         ${sub.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''}
         ${sub.draft ? '<span class="badge gray">학생이 고치는 중 (임시저장)</span>' : ''}
       </div>
-      <div class="notice" style="margin:10px 0 0;">고칠 칸을 누르면 아래에 첨삭을 쓸 수 있어요. 첨삭을 쓴 칸은 학생 화면에 <b style="color:var(--red);">빨간 칸</b>과 번호로 보여요. 빨갛게 칠해진 칸은 학생이 비워 둔 칸이에요.</div>
+      <div class="notice" style="margin:10px 0 0;">고칠 칸을 누르면 칸 바로 아래에 첨삭 창이 떠요. 첨삭을 쓴 칸은 학생 화면에 <b style="color:var(--red);">빨간 칸</b>과 번호로 보여요. 빨갛게 칠해진 칸은 학생이 비워 둔 칸이에요.</div>
     </div>
     <div id="rvSheet"></div>
-    <div id="notePanel"></div>
     ${sub.prevNotes ? `<details class="card" style="margin-top:16px;"><summary style="cursor:pointer;font-weight:700;color:var(--muted);">🕘 지난번에 보낸 첨삭</summary><div style="margin-top:10px;">${notesListHtml(sheet, sub.prevNotes)}${sub.prevComment ? `<div class="overall">${esc(sub.prevComment)}</div>` : ''}</div></details>` : ''}
     <div class="card" style="margin-top:16px;">
       <h2 style="font-size:16px;">👩‍🏫 전체 한마디 (선택)</h2>
@@ -828,29 +863,43 @@ async function renderTReview(){
   document.getElementById('prevBtn').onclick = () => prevId && go(prevId);
   document.getElementById('nextBtn').onclick = () => nextId && go(nextId);
   const rv = document.getElementById('rvSheet');
-  function drawSheet(){
-    buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, selectedId: sel, onBoxClick: id => { sel = id; drawSheet(); drawPanel(); } });
-    document.getElementById('noteSummary').innerHTML = Object.keys(notes).length ? `<div class="muted" style="margin-bottom:6px;font-weight:700;">보낼 첨삭 ${Object.keys(notes).length}개</div>${notesListHtml(sheet, notes)}` : '';
+  const pick = id => { sel = id; refresh(); drawPanel(); };
+  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, onBoxClick: id => { if(id !== sel) pick(id); } });
+  // 다시 그리지 않고 칸 표시만 바꿔요 (화면이 움직이지 않게)
+  function refresh(){
+    rv.querySelectorAll('.box').forEach(bx => {
+      const id = bx.dataset.id;
+      bx.classList.toggle('selected', id === sel);
+      bx.classList.toggle('noted', !!notes[id]);
+      const num = bx.querySelector('.num');
+      if(notes[id] && !num) bx.insertAdjacentHTML('beforeend', `<div class="num">${numOf[id]}</div>`);
+      if(!notes[id] && num) num.remove();
+    });
+    document.getElementById('noteSummary').innerHTML = Object.keys(notes).length ? `<div class="muted" style="margin-bottom:6px;font-weight:700;">보낼 첨삭 ${Object.keys(notes).length}개 <span style="font-weight:500;">(누르면 그 칸으로 가요)</span></div>${notesListHtml(sheet, notes)}` : '';
+    document.querySelectorAll('#noteSummary .note-item').forEach(it => { it.style.cursor = 'pointer'; it.onclick = () => { const bx = rv.querySelector(`.box[data-id="${it.dataset.id}"]`); if(bx) bx.scrollIntoView({ block: 'center' }); pick(it.dataset.id); }; });
   }
   function drawPanel(){
-    const panel = document.getElementById('notePanel');
-    if(!sel){ panel.innerHTML = ''; return; }
-    const n = boxesOrd.findIndex(b => b.id === sel) + 1;
-    panel.innerHTML = `<div class="note-panel">
+    rv.querySelectorAll('.pop').forEach(p => p.remove());
+    if(!sel) return;
+    const boxEl = rv.querySelector(`.box[data-id="${sel}"]`); if(!boxEl) return;
+    const n = numOf[sel];
+    const panel = document.createElement('div'); panel.className = 'pop';
+    panel.innerHTML = `
       <div class="row" style="margin-bottom:6px;"><b class="grow">${n}번 칸 첨삭</b><button class="btn small secondary" id="npClose">닫기</button></div>
       <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${esc((sub.answers || {})[sel] || '(비어 있음)')}</span></div>
       <textarea id="npText" rows="2" placeholder="이 칸에 대한 첨삭을 써 주세요">${esc(notes[sel] || '')}</textarea>
       <div class="quick">${['다시 생각해 볼까요?','맞춤법을 확인해요.','조금 더 자세히 써요.','교과서를 다시 찾아봐요.','빈칸을 채워요.'].map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
       <div class="row" style="margin-top:8px;"><button class="btn small" id="npSave">첨삭 넣기</button>${notes[sel] ? '<button class="btn small danger" id="npDel">첨삭 지우기</button>' : ''}</div>
-    </div>`;
-    const ta = document.getElementById('npText'); ta.focus();
+`;
+    placePop(rv, boxEl, panel, true);
+    const ta = document.getElementById('npText'); ta.focus({ preventScroll: true });
     panel.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { ta.value = ta.value ? ta.value + ' ' + b.dataset.q : b.dataset.q; ta.focus(); });
-    document.getElementById('npClose').onclick = () => { sel = null; drawSheet(); drawPanel(); };
-    document.getElementById('npSave').onclick = () => { const v = ta.value.trim(); if(v) notes[sel] = v; else delete notes[sel]; sel = null; drawSheet(); drawPanel(); };
-    const del = document.getElementById('npDel'); if(del) del.onclick = () => { delete notes[sel]; sel = null; drawSheet(); drawPanel(); };
+    document.getElementById('npClose').onclick = () => { sel = null; refresh(); drawPanel(); };
+    document.getElementById('npSave').onclick = () => { const v = ta.value.trim(); if(v) notes[sel] = v; else delete notes[sel]; sel = null; refresh(); drawPanel(); };
+    const del = document.getElementById('npDel'); if(del) del.onclick = () => { delete notes[sel]; sel = null; refresh(); drawPanel(); };
     ta.addEventListener('keydown', e => { if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); document.getElementById('npSave').click(); } });
   }
-  drawSheet();
+  refresh();
   const ref = R(`subs/${sid}/${subId}`);
   const comment = () => document.getElementById('comment').value.trim() || null;
   document.getElementById('sendBtn').onclick = async () => {
