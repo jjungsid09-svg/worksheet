@@ -98,6 +98,10 @@
   .box .mark.ok{background:var(--good);}
   .box .mark.no{background:var(--red);}
   .box.wrong .ans{background:rgba(214,69,65,.10);}
+  .box select.pick{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0 2px;border:none;border-radius:3px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center;cursor:pointer;background:rgba(255,200,60,.25);outline:1.5px dashed rgba(224,138,44,.85);font-family:var(--ans-font);color:#1d2a6b;font-weight:700;}
+  .box select.pick:not(.chosen){color:#b07a2a;font-weight:500;}
+  .box select.pick:focus{outline:2px solid var(--primary);}
+  .box.noted select.pick{outline:2px solid var(--red);background:rgba(214,69,65,.08);}
   .box .num{position:absolute;top:-9px;right:-9px;min-width:20px;height:20px;border-radius:10px;background:var(--red);color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 5px;z-index:3;box-shadow:0 1px 4px rgba(0,0,0,.2);pointer-events:none;}
   .box.selected .ans{outline:2.5px solid #f0a500;background:rgba(255,236,150,.35);}
   .review .box{cursor:pointer;}
@@ -244,9 +248,14 @@ function orderedBoxes(boxes){
 }
 const CIRCLED = n => n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `(${n})`;
 
+/* ---------------- 고르기 칸 ---------------- */
+const CHOICES = { n5:['1','2','3','4','5'], n4:['1','2','3','4'], n3:['1','2','3'], ox:['O','X'] };
+const CHOICE_NAME = { n5:'고르기 1~5', n4:'고르기 1~4', n3:'고르기 1~3', ox:'고르기 O/X' };
+function boxLabel(n, b){ return n + (b.choices && CHOICE_NAME[b.choices] ? ' · ' + CHOICE_NAME[b.choices] : '') + (b.key ? ' · 정답 ' + b.key : ''); }
+
 /* ---------------- 자동 채점 ---------------- */
 // 띄어쓰기·①②·'번'·끝의 마침표는 무시하고 비교해요. 정답이 여러 개면 / 로 나눠요.
-function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
+function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/[○◯]/g, 'o').replace(/[✕×✗]/g, 'x').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
 function gradeBox(b, ans){ if(!b || !b.key) return null; const a = normAns(ans); if(!a) return false; return String(b.key).split('/').some(k => normAns(k) === a); }
 function gradeSub(sheet, answers){ let total = 0, ok = 0; orderedBoxes(sheet.boxes).forEach(b => { const g = gradeBox(b, (answers || {})[b.id]); if(g === null) return; total++; if(g) ok++; }); return { total, ok }; }
 function keyStatsHtml(sheet, subs){
@@ -306,7 +315,17 @@ function buildSheet(container, sheet, pages, opts){
       el.dataset.id = b.id;
       const ar = sheet.pageRatio ? sheet.pageRatio[p] || 1.414 : 1.414;
       const fb = { ...b, ar };
-      if(mode === 'edit'){
+      if(mode === 'edit' && b.choices && CHOICES[b.choices]){
+        const se = document.createElement('select');
+        se.className = 'pick';
+        se.setAttribute('aria-label', `${numOf[b.id]}번 칸 (골라요)`);
+        se.innerHTML = `<option value="">▾</option>` + CHOICES[b.choices].map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+        se.value = answers[b.id] || '';
+        se.classList.toggle('chosen', !!se.value);
+        se.addEventListener('change', () => { se.classList.toggle('chosen', !!se.value); onInput && onInput(b.id, se.value); });
+        el.appendChild(se);
+        fitters.push(() => { const h = b.h * page.clientWidth * ar; se.style.fontSize = Math.max(11, Math.min(h * 0.62, page.clientWidth * 0.03)) + 'px'; });
+      } else if(mode === 'edit'){
         const ta = document.createElement('textarea');
         ta.value = answers[b.id] || '';
         ta.setAttribute('aria-label', `${numOf[b.id]}번 칸`);
@@ -433,7 +452,7 @@ async function renderDo(){
       <div class="muted" style="margin-bottom:10px;">${esc(state.student.number)}번 ${esc(state.student.name)}</div>
       ${sheet.desc ? `<div class="notice" style="color:var(--text);border-style:solid;white-space:pre-wrap;">📋 ${esc(sheet.desc)}</div>` : ''}
       ${status}
-      ${!locked ? `<div class="muted">파란 점선 칸을 누르면 글을 쓸 수 있어요. 글이 길면 글씨가 저절로 작아져요.</div>` : ''}
+      ${!locked ? `<div class="muted">파란 점선 칸을 누르면 글을 쓸 수 있어요. 글이 길면 글씨가 저절로 작아져요. <b>노란 칸</b>은 눌러서 답을 골라요.</div>` : ''}
     </div>
     ${Object.keys(notes).length ? `<div class="card pending-card"><h2 style="font-size:16px;">✏️ 선생님 첨삭 (${Object.keys(notes).length}개)</h2><div class="muted" style="margin-bottom:8px;">첨삭을 누르면 그 칸으로 가요. 빨간 칸을 누르면 칸 바로 아래에도 첨삭이 보여요.</div><div class="student-notes">${notesListHtml(sheet, notes)}</div>${sub.comment ? `<div class="overall" style="margin-top:8px;">${esc(sub.comment)}</div>` : ''}</div>`
       : (sub && sub.comment && (sub.teacherSent || sub.teacherDone) ? `<div class="card"><h2 style="font-size:16px;">👩‍🏫 선생님 한마디</h2><div class="overall">${esc(sub.comment)}</div></div>` : '')}
@@ -462,13 +481,13 @@ async function renderDo(){
     pop.innerHTML = `<b style="color:var(--red);">✏️ ${numOf[id]}번 첨삭</b> ${esc(notes[id])}`;
     placePop(sb, boxEl, pop, false);
   };
-  sb.querySelectorAll('.box textarea').forEach(t => {
+  sb.querySelectorAll('.box textarea, .box select').forEach(t => {
     const id = t.parentElement.dataset.id;
     t.addEventListener('focus', () => showNote(id));
     t.addEventListener('blur', () => showNote(null));
   });
   document.querySelectorAll('.student-notes .note-item').forEach(it => it.onclick = () => {
-    const t = sb.querySelector(`.box[data-id="${it.dataset.id}"] textarea`); if(!t) return;
+    const t = sb.querySelector(`.box[data-id="${it.dataset.id}"] :is(textarea, select)`); if(!t) return;
     t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.focus({ preventScroll: true });
   });
   if(locked) return;
@@ -670,11 +689,13 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
       <button class="btn small danger" id="delBtn" disabled>선택한 칸 지우기</button>
+      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option></select>
+      <button class="btn small secondary" id="choiceAll" disabled>모든 칸에 같게</button>
       <input type="text" id="keyInput" placeholder="고른 칸의 정답 (선택)" disabled style="width:190px;padding:7px 10px;font-size:14px;">
       <span style="flex:1;"></span>
       <button class="btn small" id="saveBtn">저장하기</button>
@@ -696,13 +717,15 @@ async function renderTEdit(){
       const page = ed.children[b.p]; if(!page) return;
       const el = document.createElement('div'); el.className = 'ebox' + (b.id === sel ? ' sel' : ''); el.dataset.id = b.id;
       el.style.cssText = `left:${b.x*100}%;top:${b.y*100}%;width:${b.w*100}%;height:${b.h*100}%;`;
-      el.innerHTML = `<span class="lbl">${num[b.id]}${b.key ? ' · 정답 ' + esc(b.key) : ''}</span><span class="rz"></span>`;
+      el.innerHTML = `<span class="lbl">${esc(boxLabel(num[b.id], b))}</span><span class="rz"></span>`;
       page.appendChild(el);
     });
     document.getElementById('cnt').textContent = `칸 ${ord.length}개`;
     document.getElementById('delBtn').disabled = !sel;
     const ki = document.getElementById('keyInput'); ki.disabled = !sel;
     if(document.activeElement !== ki) ki.value = sel && boxes[sel] ? (boxes[sel].key || '') : '';
+    const cs = document.getElementById('choiceSel'); cs.disabled = !sel; cs.value = sel && boxes[sel] ? (boxes[sel].choices || '') : '';
+    document.getElementById('choiceAll').disabled = !sel;
   }
   draw();
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -757,8 +780,20 @@ async function renderTEdit(){
     if(!sel || !boxes[sel]) return;
     const v = e.target.value.trim(); if(v) boxes[sel].key = v; else delete boxes[sel].key; dirty = true;
     const lbl = ed.querySelector(`.ebox[data-id="${sel}"] .lbl`);
-    if(lbl){ const n = orderedBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = n + (v ? ' · 정답 ' + v : ''); }
+    if(lbl){ const n = orderedBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = boxLabel(n, boxes[sel]); }
   });
+  document.getElementById('choiceSel').onchange = e => {
+    if(!sel || !boxes[sel]) return;
+    if(e.target.value) boxes[sel].choices = e.target.value; else delete boxes[sel].choices;
+    dirty = true; draw();
+  };
+  document.getElementById('choiceAll').onclick = () => {
+    if(!sel || !boxes[sel]) return;
+    const c = boxes[sel].choices;
+    Object.values(boxes).forEach(b => { if(c) b.choices = c; else delete b.choices; });
+    dirty = true; draw();
+    showMsg(c ? `모든 칸을 '${CHOICE_NAME[c]}'로 바꿨어요.` : '모든 칸을 직접 쓰기로 바꿨어요.');
+  };
   document.addEventListener('keydown', function onKey(e){
     if(state.view !== 'tEdit'){ document.removeEventListener('keydown', onKey); return; }
     if((e.key === 'Delete' || e.key === 'Backspace') && sel && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)){ e.preventDefault(); delete boxes[sel]; sel = null; dirty = true; draw(); }
