@@ -94,6 +94,10 @@
   .box .ans{background:rgba(79,124,255,.04);outline:1px solid rgba(79,124,255,.25);}
   .box.noted textarea, .box.noted .ans{outline:2px solid var(--red);background:rgba(214,69,65,.06);}
   .box.empty-ans .ans{background:rgba(214,69,65,.08);}
+  .box .mark{position:absolute;top:-10px;left:-10px;width:22px;height:22px;border-radius:11px;color:#fff;font-size:13px;font-weight:900;display:flex;align-items:center;justify-content:center;z-index:3;pointer-events:none;box-shadow:0 1px 4px rgba(0,0,0,.2);}
+  .box .mark.ok{background:var(--good);}
+  .box .mark.no{background:var(--red);}
+  .box.wrong .ans{background:rgba(214,69,65,.10);}
   .box .num{position:absolute;top:-9px;right:-9px;min-width:20px;height:20px;border-radius:10px;background:var(--red);color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;padding:0 5px;z-index:3;box-shadow:0 1px 4px rgba(0,0,0,.2);pointer-events:none;}
   .box.selected .ans{outline:2.5px solid #f0a500;background:rgba(255,236,150,.35);}
   .review .box{cursor:pointer;}
@@ -240,6 +244,18 @@ function orderedBoxes(boxes){
 }
 const CIRCLED = n => n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `(${n})`;
 
+/* ---------------- 자동 채점 ---------------- */
+// 띄어쓰기·①②·'번'·끝의 마침표는 무시하고 비교해요. 정답이 여러 개면 / 로 나눠요.
+function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
+function gradeBox(b, ans){ if(!b || !b.key) return null; const a = normAns(ans); if(!a) return false; return String(b.key).split('/').some(k => normAns(k) === a); }
+function gradeSub(sheet, answers){ let total = 0, ok = 0; orderedBoxes(sheet.boxes).forEach(b => { const g = gradeBox(b, (answers || {})[b.id]); if(g === null) return; total++; if(g) ok++; }); return { total, ok }; }
+function keyStatsHtml(sheet, subs){
+  const done = Object.values(subs || {}).filter(s => s.submitted);
+  const ks = orderedBoxes(sheet.boxes).map((b, i) => ({ b, n: i + 1 })).filter(x => x.b.key);
+  if(!ks.length || !done.length) return '';
+  return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);"><div class="muted" style="font-weight:700;margin-bottom:6px;">📊 문항별 정답 (맞힌 학생 / 제출한 학생)</div><div class="row" style="gap:6px;">${ks.map(({ b, n }) => { const ok = done.filter(s => gradeBox(b, (s.answers || {})[b.id])).length, r = ok / done.length; return `<span class="badge ${r >= .8 ? 'ok' : r >= .5 ? 'wait' : 'red'}">${n}번 ${ok}/${done.length}</span>`; }).join('')}</div></div>`;
+}
+
 /* ---------------- 붙여넣기 막기 ---------------- */
 let blockPaste = true;
 R('settings/blockPaste').on('value', s => { blockPaste = s.val() !== false; }, () => {});
@@ -271,7 +287,7 @@ function fitText(el, box, pageW){
   }
 }
 function buildSheet(container, sheet, pages, opts){
-  const { mode, answers = {}, notes = {}, onInput, onBoxClick, selectedId } = opts;
+  const { mode, answers = {}, notes = {}, onInput, onBoxClick, selectedId, grade } = opts;
   const boxes = orderedBoxes(sheet.boxes);
   const numOf = {}; boxes.forEach((b,i) => numOf[b.id] = i + 1);
   container.innerHTML = '';
@@ -308,6 +324,7 @@ function buildSheet(container, sheet, pages, opts){
         fitters.push(() => fitText(d, fb, page.clientWidth));
         if(onBoxClick) el.addEventListener('click', () => onBoxClick(b.id));
       }
+      if(grade){ const g = gradeBox(b, answers[b.id]); if(g !== null){ el.classList.add(g ? 'right' : 'wrong'); el.insertAdjacentHTML('beforeend', `<div class="mark ${g ? 'ok' : 'no'}">${g ? '○' : '✕'}</div>`); } }
       if(notes[b.id]) el.insertAdjacentHTML('beforeend', `<div class="num">${numOf[b.id]}</div>`);
       page.appendChild(el);
     });
@@ -653,11 +670,12 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
       <button class="btn small danger" id="delBtn" disabled>선택한 칸 지우기</button>
+      <input type="text" id="keyInput" placeholder="고른 칸의 정답 (선택)" disabled style="width:190px;padding:7px 10px;font-size:14px;">
       <span style="flex:1;"></span>
       <button class="btn small" id="saveBtn">저장하기</button>
     </div>
@@ -678,11 +696,13 @@ async function renderTEdit(){
       const page = ed.children[b.p]; if(!page) return;
       const el = document.createElement('div'); el.className = 'ebox' + (b.id === sel ? ' sel' : ''); el.dataset.id = b.id;
       el.style.cssText = `left:${b.x*100}%;top:${b.y*100}%;width:${b.w*100}%;height:${b.h*100}%;`;
-      el.innerHTML = `<span class="lbl">${num[b.id]}</span><span class="rz"></span>`;
+      el.innerHTML = `<span class="lbl">${num[b.id]}${b.key ? ' · 정답 ' + esc(b.key) : ''}</span><span class="rz"></span>`;
       page.appendChild(el);
     });
     document.getElementById('cnt').textContent = `칸 ${ord.length}개`;
     document.getElementById('delBtn').disabled = !sel;
+    const ki = document.getElementById('keyInput'); ki.disabled = !sel;
+    if(document.activeElement !== ki) ki.value = sel && boxes[sel] ? (boxes[sel].key || '') : '';
   }
   draw();
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -733,6 +753,12 @@ async function renderTEdit(){
     page.addEventListener('pointermove', onMove); page.addEventListener('pointerup', onUp); page.addEventListener('pointercancel', onUp);
   });
   document.getElementById('delBtn').onclick = () => { if(sel){ delete boxes[sel]; sel = null; dirty = true; draw(); } };
+  document.getElementById('keyInput').addEventListener('input', e => {
+    if(!sel || !boxes[sel]) return;
+    const v = e.target.value.trim(); if(v) boxes[sel].key = v; else delete boxes[sel].key; dirty = true;
+    const lbl = ed.querySelector(`.ebox[data-id="${sel}"] .lbl`);
+    if(lbl){ const n = orderedBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = n + (v ? ' · 정답 ' + v : ''); }
+  });
   document.addEventListener('keydown', function onKey(e){
     if(state.view !== 'tEdit'){ document.removeEventListener('keydown', onKey); return; }
     if((e.key === 'Delete' || e.key === 'Backspace') && sel && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)){ e.preventDefault(); delete boxes[sel]; sel = null; dirty = true; draw(); }
@@ -788,7 +814,7 @@ async function renderTSheet(){
         else if(s){ cls='roster-draft'; mark='✎'; }
         return `<div class="roster-cell ${cls}" data-num="${n}" data-sub="${s && s.submitted ? s.id : ''}"><div class="roster-num">${n}</div><div class="roster-mark">${mark}</div></div>`;
       }).join('')}</div>
-      <div class="muted" style="margin-top:8px;">△ 확인할 것 · ↺ 첨삭 보냄 · ○ 완료 · ★ 잘했어요 · ✎ 쓰는 중 · 까만 칸 결석 — 칸을 누르면 그 학생 학습지가 열리고, 빈 칸을 누르면 결석 표시돼요.</div>`;
+      <div class="muted" style="margin-top:8px;">△ 확인할 것 · ↺ 첨삭 보냄 · ○ 완료 · ★ 잘했어요 · ✎ 쓰는 중 · 까만 칸 결석 — 칸을 누르면 그 학생 학습지가 열리고, 빈 칸을 누르면 결석 표시돼요.</div>${keyStatsHtml(sheet, subs)}`;
     document.querySelectorAll('#rosterBox .roster-cell').forEach(c => c.onclick = () => {
       if(c.dataset.sub){ openReview(c.dataset.sub); return; }
       const n = c.dataset.num, now = !absent[n];
@@ -802,10 +828,11 @@ async function renderTSheet(){
     let last = -1;
     box.innerHTML = sub.length ? sub.map(([id, s]) => {
       const rk = rank(s); const head = rk !== last ? `<div class="group-head" style="color:${colors[rk]};">${labels[rk]} (${sub.filter(([,x]) => rank(x) === rk).length})</div>` : ''; last = rk;
+      const gs = gradeSub(sheet, s.answers);
       const total = Object.keys(sheet.boxes || {}).length, filled = Object.values(s.answers || {}).filter(v => (v||'').trim()).length;
       return `${head}<div class="item" data-id="${id}">
         <div><b>${esc(s.number)}번 ${esc(s.name)}</b> ${s.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''} ${s.prevNotes && !s.teacherSent && !s.teacherDone ? '<span class="badge sent">고쳐서 다시 냄</span>' : ''} ${s.draft ? '<span class="badge gray">고치는 중</span>' : ''}
-        <div class="muted">${filled}/${total}칸 채움</div></div>
+        <div class="muted">${filled}/${total}칸 채움${gs.total ? ` · <b style="color:${gs.ok === gs.total ? 'var(--good)' : 'var(--red)'};">정답 ${gs.ok}/${gs.total}</b>` : ''}</div></div>
         <div class="row" style="gap:6px;flex-wrap:nowrap;"><span style="color:var(--primary);font-size:14px;">확인하기 ›</span><button class="del-x" data-del="${id}" title="삭제">×</button></div></div>`;
     }).join('') : `<div class="empty">아직 제출한 학생이 없어요.</div>`;
     box.querySelectorAll('.item').forEach(el => el.onclick = e => { if(e.target.closest('button')) return; openReview(el.dataset.id); });
@@ -832,6 +859,7 @@ async function renderTReview(){
   const notes = { ...(sub.teacherSent || sub.teacherDone ? (sub.notes || {}) : (sub.notes || {})) };
   let sel = null;
   const boxesOrd = orderedBoxes(sheet.boxes);
+  const gr = gradeSub(sheet, sub.answers);
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 제출 현황으로</button>
     <div class="card">
@@ -842,8 +870,10 @@ async function renderTReview(){
         ${sub.teacherDone ? '<span class="badge ok">완료</span>' : sub.teacherSent ? '<span class="badge sent">첨삭 보냄</span>' : '<span class="badge red">확인 전</span>'}
         ${sub.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''}
         ${sub.draft ? '<span class="badge gray">학생이 고치는 중 (임시저장)</span>' : ''}
+        ${gr.total ? `<span class="badge ${gr.ok === gr.total ? 'ok' : 'red'}">자동 채점 ${gr.ok}/${gr.total}</span>` : ''}
+        ${gr.total > gr.ok ? '<button class="btn small danger" id="wrongBtn" style="margin-left:auto;">✕ 칸에 모두 첨삭 넣기</button>' : ''}
       </div>
-      <div class="notice" style="margin:10px 0 0;">고칠 칸을 누르면 칸 바로 아래에 첨삭 창이 떠요. 첨삭을 쓴 칸은 학생 화면에 <b style="color:var(--red);">빨간 칸</b>과 번호로 보여요. 빨갛게 칠해진 칸은 학생이 비워 둔 칸이에요.</div>
+      <div class="notice" style="margin:10px 0 0;">고칠 칸을 누르면 칸 바로 아래에 첨삭 창이 떠요. 첨삭을 쓴 칸은 학생 화면에 <b style="color:var(--red);">빨간 칸</b>과 번호로 보여요. 빨갛게 칠해진 칸은 학생이 비워 둔 칸이에요. 정답을 넣어 둔 칸은 <b style="color:var(--good);">○</b> 맞음, <b style="color:var(--red);">✕</b> 틀림으로 자동 채점돼요.</div>
     </div>
     <div id="rvSheet"></div>
     ${sub.prevNotes ? `<details class="card" style="margin-top:16px;"><summary style="cursor:pointer;font-weight:700;color:var(--muted);">🕘 지난번에 보낸 첨삭</summary><div style="margin-top:10px;">${notesListHtml(sheet, sub.prevNotes)}${sub.prevComment ? `<div class="overall">${esc(sub.prevComment)}</div>` : ''}</div></details>` : ''}
@@ -864,7 +894,7 @@ async function renderTReview(){
   document.getElementById('nextBtn').onclick = () => nextId && go(nextId);
   const rv = document.getElementById('rvSheet');
   const pick = id => { sel = id; refresh(); drawPanel(); };
-  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, onBoxClick: id => { if(id !== sel) pick(id); } });
+  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, grade: true, onBoxClick: id => { if(id !== sel) pick(id); } });
   // 다시 그리지 않고 칸 표시만 바꿔요 (화면이 움직이지 않게)
   function refresh(){
     rv.querySelectorAll('.box').forEach(bx => {
@@ -886,7 +916,7 @@ async function renderTReview(){
     const panel = document.createElement('div'); panel.className = 'pop';
     panel.innerHTML = `
       <div class="row" style="margin-bottom:6px;"><b class="grow">${n}번 칸 첨삭</b><button class="btn small secondary" id="npClose">닫기</button></div>
-      <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${esc((sub.answers || {})[sel] || '(비어 있음)')}</span></div>
+      <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${esc((sub.answers || {})[sel] || '(비어 있음)')}</span>${(sheet.boxes[sel] || {}).key ? ` · 정답: <b style="color:var(--good);">${esc(sheet.boxes[sel].key)}</b>` : ''}</div>
       <textarea id="npText" rows="2" placeholder="이 칸에 대한 첨삭을 써 주세요">${esc(notes[sel] || '')}</textarea>
       <div class="quick">${['다시 생각해 볼까요?','맞춤법을 확인해요.','조금 더 자세히 써요.','교과서를 다시 찾아봐요.','빈칸을 채워요.'].map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
       <div class="row" style="margin-top:8px;"><button class="btn small" id="npSave">첨삭 넣기</button>${notes[sel] ? '<button class="btn small danger" id="npDel">첨삭 지우기</button>' : ''}</div>
@@ -900,6 +930,13 @@ async function renderTReview(){
     ta.addEventListener('keydown', e => { if(e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); document.getElementById('npSave').click(); } });
   }
   refresh();
+  const wb = document.getElementById('wrongBtn');
+  if(wb) wb.onclick = () => {
+    let n = 0;
+    boxesOrd.forEach(b => { if(gradeBox(b, (sub.answers || {})[b.id]) === false && !notes[b.id]){ notes[b.id] = '다시 풀어 볼까요?'; n++; } });
+    sel = null; refresh(); drawPanel();
+    showMsg(n ? `틀린 칸 ${n}개에 첨삭을 넣었어요. 📤 첨삭 보내기를 누르면 학생에게 가요.` : '틀린 칸에는 이미 첨삭이 있어요.');
+  };
   const ref = R(`subs/${sid}/${subId}`);
   const comment = () => document.getElementById('comment').value.trim() || null;
   document.getElementById('sendBtn').onclick = async () => {
@@ -931,7 +968,7 @@ async function renderTPrint(){
       <div class="card"><h2>🖨️ ${esc(sheet.title)} 인쇄</h2>
         <label>학생</label>
         <select id="pWho"><option value="all">제출한 학생 전체 (${list.length}명)</option>${list.map((s,i) => `<option value="${i}">${esc(s.number)}번 ${esc(s.name)}</option>`).join('')}</select>
-        <div class="checkbox-row"><input type="checkbox" id="pNotes" checked><label for="pNotes" style="margin:0;color:var(--text);font-weight:500;">선생님 첨삭(빨간 칸·번호)도 함께</label></div>
+        <div class="checkbox-row"><input type="checkbox" id="pNotes" checked><label for="pNotes" style="margin:0;color:var(--text);font-weight:500;">선생님 첨삭(빨간 칸·번호)과 자동 채점(○✕)도 함께</label></div>
         <div class="checkbox-row"><input type="checkbox" id="pDuplex" checked><label for="pDuplex" style="margin:0;color:var(--text);font-weight:500;">양면 인쇄 (학생마다 새 종이에서 시작)</label></div>
         <button class="btn" id="doPrint" style="width:100%;">🖨️ 인쇄하기</button>
         <div class="notice" style="margin:12px 0 0;">인쇄 창에서 <b>PDF로 저장</b>을 고르면 파일로도 받을 수 있어요. 칸 색이 안 나오면 <b>배경 그래픽</b>을 켜 주세요.</div>
@@ -948,7 +985,7 @@ async function renderTPrint(){
     chosen.forEach((s, si) => {
       const notes = withNotes ? (s.notes || {}) : {};
       const holder = document.createElement('div');
-      buildSheet(holder, sheet, pages, { mode:'print', answers: s.answers || {}, notes });
+      buildSheet(holder, sheet, pages, { mode:'print', answers: s.answers || {}, notes, grade: withNotes });
       const pageEls = [...holder.querySelectorAll('.page')];
       const noteHtml = withNotes ? notesListHtml(sheet, notes) + (s.comment ? `<div class="overall" style="margin-top:6px;">${esc(s.comment)}</div>` : '') : '';
       let count = 0;
