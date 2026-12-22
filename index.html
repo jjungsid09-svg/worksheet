@@ -130,6 +130,7 @@
   .ebox.lvbox{border-color:#2fa86b;background:rgba(47,168,107,.14);}
   .ebox.lvbox .lbl{background:#2fa86b;}
   .ebox.lvbox.sel{border-color:#f0a500;}
+  .ebox .qline{position:absolute;top:0;bottom:0;border-left:1.5px dashed #2fa86b;pointer-events:none;}
   .lvchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;}
   .lvchips button{border:1.5px solid var(--border);background:var(--card);border-radius:16px;padding:4px 12px;font-size:13px;cursor:pointer;font-family:inherit;color:var(--text);}
   .lvchips button.on{border-color:#e0302a;color:#e0302a;font-weight:800;background:#fff5f4;}
@@ -267,7 +268,36 @@ const PEN_V = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="xMidY
 // 평가 칸 (매우잘함·잘함·보통·노력요함)
 const LV_NAME = { lv4:'매우잘함', lv3:'잘함', lv2:'보통', lv1:'노력요함' };
 const LV_DEFAULT = { lv4:90, lv3:70, lv2:50 };   // 맞힌 비율(%) 기본 기준
-const isLv = b => !!(b && LV_NAME[b.choices]);
+const isLv = b => !!(b && (LV_NAME[b.choices] || b.choices === 'lvrow'));
+// PDF 글자에서 '매우 잘함 · 잘함 · 보통 · 노력 요함'을 찾아 그 아래 빈칸에 평가 칸을 자동으로 만들어요
+function findLevelBoxes(texts){
+  for(let p = 0; p < (texts || []).length; p++){
+    const lines = [];
+    (texts[p] || []).slice().sort((a, b) => a.y - b.y).forEach(it => {
+      const ln = lines.find(l => Math.abs(l.y - it.y) < Math.max(l.h, it.h) * 0.5);
+      if(ln){ ln.items.push(it); ln.h = Math.max(ln.h, it.h); } else lines.push({ y: it.y, h: it.h, items: [it] });
+    });
+    for(const ln of lines){
+      const chars = [];
+      ln.items.sort((a, b) => a.x - b.x).forEach(it => { const cs = [...it.s]; cs.forEach((ch, i) => { if(!/\s/.test(ch)) chars.push({ ch, x: it.x + it.w * (i + 0.5) / cs.length }); }); });
+      const str = chars.map(c => c.ch).join('');
+      const iA = str.indexOf('매우잘함'); if(iA < 0) continue;
+      const iC = str.indexOf('보통'), iD = str.indexOf('노력요함');
+      let iB = -1; for(let k = str.indexOf('잘함'); k >= 0; k = str.indexOf('잘함', k + 1)){ if(k !== iA + 2){ iB = k; break; } }
+      if(iB < 0 || iC < 0 || iD < 0) continue;
+      const mid = (i, n) => (chars[i].x + chars[i + n - 1].x) / 2;
+      const c = [mid(iA, 4), mid(iB, 2), mid(iC, 2), mid(iD, 4)];
+      if(!(c[0] < c[1] && c[1] < c[2] && c[2] < c[3])) continue;
+      const e = [c[0] - (c[1] - c[0]) / 2, (c[0] + c[1]) / 2, (c[1] + c[2]) / 2, (c[2] + c[3]) / 2, c[3] + (c[3] - c[2]) / 2];
+      const top = ln.y + ln.h * 1.7, hh = ln.h * 1.3, out = {}, t = Date.now().toString(36);
+      ['lv4', 'lv3', 'lv2', 'lv1'].forEach((lv, i) => {
+        out[`blv${i}${t}`] = { p, x: +(e[i] + 0.004).toFixed(4), y: +top.toFixed(4), w: +(e[i + 1] - e[i] - 0.008).toFixed(4), h: +hh.toFixed(4), choices: lv };
+      });
+      return out;
+    }
+  }
+  return null;
+}
 const isEval = s => !!(s && s.kind === 'eval');   // 수행평가지만 단계(매우잘함~노력요함)를 써요
 const answerBoxes = boxes => orderedBoxes(boxes).filter(b => !isLv(b));
 function lvRules(sheet){ return { ...LV_DEFAULT, ...(sheet.levels || {}) }; }
@@ -279,7 +309,7 @@ function levelOf(sheet, gs){
 const CHOICES = { n5:['1','2','3','4','5'], n4:['1','2','3','4'], n3:['1','2','3'], ox:['O','X'] };
 const CHOICE_NAME = { n5:'고르기 1~5', n4:'고르기 1~4', n3:'고르기 1~3', ox:'고르기 O/X' };
 function boxLabel(n, b){
-  if(isLv(b)) return '평가: ' + LV_NAME[b.choices];
+  if(isLv(b)) return b.choices === 'lvrow' ? '평가 결과 (4칸: 매우잘함·잘함·보통·노력요함)' : '평가: ' + LV_NAME[b.choices];
   return n + (b.choices && CHOICE_NAME[b.choices] ? ' · ' + CHOICE_NAME[b.choices] : '')
     + (b.key ? (b.kw ? ' · 키워드 ' + b.key + (b.kwNeed ? ` (${b.kwNeed}개 이상)` : ' (모두)') : ' · 정답 ' + b.key) : '');
 }
@@ -361,7 +391,11 @@ function buildSheet(container, sheet, pages, opts){
       const ar = sheet.pageRatio ? sheet.pageRatio[p] || 1.414 : 1.414;
       const fb = { ...b, ar };
       if(isLv(b)){   // 평가 칸: 학생은 쓰지 않고, 채점 결과 단계에만 ✓
-        if(lvl === b.choices){ el.insertAdjacentHTML('beforeend', PEN_V); page.appendChild(el); }
+        if(b.choices === 'lvrow' && lvl){   // 4칸 한 번에: 네 칸으로 나눠 맞는 칸에 ✓
+          const i = ['lv4', 'lv3', 'lv2', 'lv1'].indexOf(lvl);
+          el.style.left = (b.x + b.w * i / 4) * 100 + '%'; el.style.width = b.w / 4 * 100 + '%';
+          el.insertAdjacentHTML('beforeend', PEN_V); page.appendChild(el);
+        } else if(lvl === b.choices){ el.insertAdjacentHTML('beforeend', PEN_V); page.appendChild(el); }
         return;
       }
       if(mode === 'edit' && b.choices && CHOICES[b.choices]){
@@ -692,7 +726,7 @@ function loadScript(src){
 async function pdfToImages(file, onProgress){
   if(!window.pdfjsLib){ await loadScript(PDFJS); window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; }
   const pdf = await window.pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
-  const out = [], ratios = [];
+  const out = [], ratios = [], texts = [];
   for(let i = 1; i <= pdf.numPages; i++){
     onProgress && onProgress(i, pdf.numPages);
     const page = await pdf.getPage(i);
@@ -703,9 +737,16 @@ async function pdfToImages(file, onProgress){
     const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,c.width,c.height);
     await page.render({ canvasContext: g, viewport: vp }).promise;
     out.push(c.toDataURL('image/jpeg', 0.72));
+    try{   // 글자 위치 (평가 칸 자동 찾기용)
+      const tc = await page.getTextContent();
+      texts.push(tc.items.filter(it => it.str && it.str.trim()).map(it => {
+        const t = window.pdfjsLib.Util.transform(vp.transform, it.transform), fh = Math.hypot(t[2], t[3]);
+        return { s: it.str, x: t[4] / c.width, y: (t[5] - fh * 0.85) / c.height, w: (it.width * scale) / c.width, h: fh / c.height };
+      }));
+    }catch(e){ texts.push([]); }
     ratios.push(c.height / c.width);
   }
-  return { images: out, ratios };
+  return { images: out, ratios, texts };
 }
 async function uploadPdf(){
   const title = document.getElementById('tTitle').value.trim();
@@ -716,17 +757,20 @@ async function uploadPdf(){
   if(!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf'){ showMsg('PDF 파일만 올릴 수 있어요. 한글 파일은 PDF로 저장해 주세요.'); return; }
   const btn = document.getElementById('uploadBtn'); btn.disabled = true;
   try{
-    const { images, ratios } = await pdfToImages(file, (i,n) => st.textContent = `PDF를 그림으로 바꾸는 중... (${i}/${n}쪽)`);
+    const { images, ratios, texts } = await pdfToImages(file, (i,n) => st.textContent = `PDF를 그림으로 바꾸는 중... (${i}/${n}쪽)`);
     if(images.length > 8){ st.textContent = ''; showMsg('8쪽까지만 올릴 수 있어요. 필요한 쪽만 PDF로 저장해 주세요.'); btn.disabled = false; return; }
     st.textContent = '올리는 중...';
+    const isEvalUp = (document.querySelector('input[name="tKind"]:checked') || {}).value === 'eval';
+    const autoLv = isEvalUp ? findLevelBoxes(texts) : null;
     const ref = R('sheets').push();
     const pages = {}; images.forEach((img, i) => pages[i] = img);
     await R(`pages/${ref.key}`).set(pages);
     await ref.set({ title, desc: document.getElementById('tDesc').value.trim(), scheduledDate: document.getElementById('tDate').value || todayStr(),
       createdAt: Date.now(), open: true, ready: false, pageCount: images.length, pageRatio: ratios,
-      kind: (document.querySelector('input[name="tKind"]:checked') || {}).value === 'eval' ? 'eval' : null });
+      kind: isEvalUp ? 'eval' : null, boxes: autoLv || null });
     pageCache[ref.key] = images;
     state.sheetId = ref.key; state.view = 'tEdit'; render();
+    if(isEvalUp) setTimeout(() => showMsg(autoLv ? '🏅 평가 결과 칸(매우잘함~노력요함)을 자동으로 넣었어요. 초록 칸 위치만 확인해 주세요.' : '평가 결과 칸을 찾지 못했어요. 빈칸 4개 위에 네모를 길게 그리고 "평가 결과 칸 (4칸 한 번에)"으로 바꿔 주세요.'), 700);
   }catch(e){
     console.error(e); st.textContent = ''; btn.disabled = false;
     showMsg('PDF를 열지 못했어요. 다른 PDF로 해 보거나, 인터넷 연결을 확인해 주세요.');
@@ -745,12 +789,12 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 학습지에 인쇄된 매우잘함·잘함·보통·노력요함 칸 위에 네모를 그리고 <b>평가: 매우잘함</b> 같은 칸 종류로 바꾸면, 채점 결과에 맞는 칸에 빨간 ✓가 표시돼요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
       <button class="btn small danger" id="delBtn" disabled>선택한 칸 지우기</button>
-      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
+      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lvrow">🏅 평가 결과 칸 (4칸 한 번에)</option><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
       <button class="btn small secondary" id="choiceAll" disabled>모든 칸에 같게</button>
       <select id="kwSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✅ 정답과 같으면</option><option value="kw">🔑 키워드가 들어가면</option></select>
       <input type="text" id="keyInput" placeholder="고른 칸의 정답 (선택)" disabled style="width:190px;padding:7px 10px;font-size:14px;">
@@ -775,7 +819,7 @@ async function renderTEdit(){
       const page = ed.children[b.p]; if(!page) return;
       const el = document.createElement('div'); el.className = 'ebox' + (b.id === sel ? ' sel' : '') + (isLv(b) ? ' lvbox' : ''); el.dataset.id = b.id;
       el.style.cssText = `left:${b.x*100}%;top:${b.y*100}%;width:${b.w*100}%;height:${b.h*100}%;`;
-      el.innerHTML = `<span class="lbl">${esc(boxLabel(num[b.id], b))}</span><span class="rz"></span>`;
+      el.innerHTML = `<span class="lbl">${esc(boxLabel(num[b.id], b))}</span><span class="rz"></span>${b.choices === 'lvrow' ? '<i class="qline" style="left:25%"></i><i class="qline" style="left:50%"></i><i class="qline" style="left:75%"></i>' : ''}`;
       page.appendChild(el);
     });
     document.getElementById('cnt').textContent = `칸 ${ord.length}개`;
