@@ -874,10 +874,10 @@ async function renderTHome(){
     <div class="card">
       <h2>🤖 AI 채점 설정 <span class="muted" style="font-weight:500;font-size:14px;">(선택)</span></h2>
       <div class="notice">서술형 답을 AI(구글 Gemini, 무료)가 먼저 채점해 보고, 선생님이 확인해서 확정해요. 키는 <b>이 기기에만</b> 저장되고, AI에는 학생 이름·번호 없이 <b>답만</b> 보내요.<br>
-      <b>키 만드는 법</b> ① <b>aistudio.google.com</b>에 구글 계정으로 들어가요 (학교 계정이 막혀 있으면 개인 Gmail로) ② <b>Get API key</b>(API 키) 메뉴 → <b>Create API key</b> ③ 만들어진 키(AIza로 시작)를 복사해서 아래에 붙여 넣어요.<br>
+      <b>키 만드는 법</b> ① <b>aistudio.google.com</b>에 구글 계정으로 들어가요 (학교 계정이 막혀 있으면 개인 Gmail로) ② <b>Get API key</b>(API 키) 메뉴 → <b>Create API key</b> ③ 만들어진 키(AQ. 또는 AIza로 시작)를 복사해서 아래에 붙여 넣어요.<br>
       <span class="muted">※ 무료로 쓰면 구글이 보낸 내용을 서비스 개선에 쓸 수 있어요. 키가 없어도 📋 문항별 채점은 그대로 쓸 수 있어요.</span></div>
       <label>Gemini API 키</label>
-      <div class="row" style="gap:6px;flex-wrap:nowrap;"><input type="password" id="aiKeyIn" placeholder="${aiKey() ? '저장되어 있어요 (바꾸려면 새 키를 붙여 넣어요)' : 'AIza...'}" autocomplete="off" style="flex:1;min-width:0;margin:0;"><button class="btn secondary" id="aiKeySave" style="white-space:nowrap;">저장하고 확인</button></div>
+      <div class="row" style="gap:6px;flex-wrap:nowrap;"><input type="password" id="aiKeyIn" placeholder="${aiKey() ? '저장되어 있어요 (바꾸려면 새 키를 붙여 넣어요)' : '여기에 키를 붙여 넣어요 (AQ.… 또는 AIza…)'}" autocomplete="off" style="flex:1;min-width:0;margin:0;"><button class="btn secondary" id="aiKeySave" style="white-space:nowrap;">저장하고 확인</button></div>
       <div class="row" style="margin-top:6px;gap:8px;"><span id="aiKeyState" class="muted grow">${aiKey() ? '✅ 키가 저장되어 있어요.' : '아직 키가 없어요.'}</span>${aiKey() ? '<button type="button" class="linkbtn" id="aiKeyDel" style="color:var(--red);">이 기기에서 키 지우기</button>' : ''}</div>
     </div>
     <div class="card">
@@ -1331,14 +1331,15 @@ const aiKey = () => { try{ return localStorage.getItem(AI_KEY) || ''; }catch(e){
 const GAPI = 'https://generativelanguage.googleapis.com/v1beta';
 function aiErrFrom(status, msg){
   if(status === 429) return new Error('AI 무료 사용량이 잠깐 찼어요. 1분쯤 뒤에 다시 눌러 주세요. (하루 한도를 넘었으면 내일 다시 돼요)');
-  if((status === 400 || status === 401) && /API key|API_KEY|credential/i.test(msg)) return new Error('AI 키가 맞지 않아요. 학습지 목록 화면의 🤖 AI 채점 설정에서 키를 다시 넣어 주세요.');
+  if(status === 401) return new Error('키를 확인하지 못했어요. 키를 방금 만들었다면 5분쯤 뒤에 다시 해 보고, 그래도 안 되면 AI Studio에서 새 프로젝트로 키를 다시 만들어 주세요.');
+  if(status === 400 && /API key|API_KEY|credential/i.test(msg)) return new Error('AI 키가 맞지 않아요. 학습지 목록 화면의 🤖 AI 채점 설정에서 키를 다시 넣어 주세요.');
   if(status === 403) return new Error('이 키로는 AI를 쓸 수 없어요. 학교 계정으로 만든 키라면 개인 Gmail 계정으로 다시 만들어 보세요.');
   if(!status) return new Error('AI에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
   return new Error(`AI 채점에 실패했어요. (${status}${msg ? ': ' + String(msg).slice(0, 80) : ''})`);
 }
 // 이 키로 쓸 수 있는 모델 (Flash · 정식 · 최신 순)
 async function aiModels(key){
-  let r; try{ r = await fetch(`${GAPI}/models?pageSize=1000&key=${encodeURIComponent(key)}`); }catch(e){ throw aiErrFrom(0); }
+  let r; try{ r = await fetch(`${GAPI}/models?pageSize=1000`, { headers: { 'x-goog-api-key': key } }); }catch(e){ throw aiErrFrom(0); }
   if(!r.ok){ let msg = ''; try{ msg = (await r.json()).error.message || ''; }catch(e){} throw aiErrFrom(r.status, msg); }
   const ms = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent') && /^models\/gemini-/.test(m.name) && !/image|tts|audio|live|embed|robotics|computer|thinking|learnlm|-exp/i.test(m.name)).map(m => m.name);
   if(!ms.length) throw new Error('이 키로 쓸 수 있는 AI 모델을 찾지 못했어요.');
@@ -1353,7 +1354,7 @@ async function aiCall(key, parts){
     if(i >= order.length && !listed){ listed = true; (await aiModels(key)).forEach(n => { if(!order.includes(n)) order.push(n); }); }
     if(i >= order.length) break;
     let r; try{
-      r = await fetch(`${GAPI}/${order[i]}:generateContent?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      r = await fetch(`${GAPI}/${order[i]}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
         body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } }) });
     }catch(e){ throw aiErrFrom(0); }
     if(r.ok){
