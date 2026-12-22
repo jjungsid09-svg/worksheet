@@ -1155,8 +1155,7 @@ async function renderTEdit(){
     if(!Object.keys(boxes).length){ showMsg('칸을 하나 이상 그려 주세요.'); return; }
     await R(`sheets/${sid}`).update({ boxes, ready: true });
     dirty = false;
-    showMsg('저장했어요! 이제 학생 화면에 떠요.');
-    state.view = 'tSheet'; render();
+    showMsg('저장했어요! 학생 화면에 떠요. 계속 고쳐도 되고, 다 했으면 ‹ 뒤로를 눌러요.');
   };
 }
 
