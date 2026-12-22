@@ -146,6 +146,10 @@
   .lvchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;}
   .lvchips button{border:1.5px solid var(--border);background:var(--card);border-radius:16px;padding:4px 12px;font-size:13px;cursor:pointer;font-family:inherit;color:var(--text);}
   .lvchips button.on{border-color:#e0302a;color:#e0302a;font-weight:800;background:#fff5f4;}
+  .kgrp{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--border);border-radius:10px;padding:3px 4px;background:#fafbff;flex-wrap:wrap;}
+  .kgrp input.kin{width:130px;padding:6px 8px;font-size:14px;margin:0;}
+  .kbtn,.kx{border:none;background:none;cursor:pointer;font-family:inherit;font-size:12px;color:var(--primary);padding:2px 4px;white-space:nowrap;}
+  .kx{color:var(--muted);font-size:15px;}
   .linkbtn{background:none;border:none;color:var(--primary);text-decoration:underline;cursor:pointer;font-family:inherit;font-size:13px;padding:0;}
   /* 문항별로 채점하기 */
   .qtabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
@@ -1021,7 +1025,7 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>✖️➗ 곱셈·나눗셈은 ×, ÷로 적어 두면 학생이 x, *, / 로 써도 똑같이 맞다고 봐요. 식이 들어간 정답을 여러 개 넣을 땐 <b>앞뒤를 띄운 /</b> 로 나눠요. 예: 25÷5=5 / (4+7+5+3+6)÷5=5<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>＋ 정답 추가</b>로 칸을 늘려 하나씩 넣어요 (그중 하나만 맞아도 정답). 띄어쓰기와 ①, '번'은 무시해요.<br>✖️➗ 곱셈·나눗셈은 ×, ÷로 적어 두면 학생이 x, *, / 로 써도 똑같이 맞다고 봐요.<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 칸마다 하나씩 넣어요 (<b>＋ 키워드 추가</b>). 같은 뜻의 다른 말은 <b>＋비슷한 말</b>로 더하고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
@@ -1029,10 +1033,11 @@ async function renderTEdit(){
       <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option><option value="line">📐 선분 그리기 (모눈)</option><option value="draw">🖍️ 자유 그리기</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lvrow">🏅 평가 결과 칸 (4칸 한 번에)</option><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
       <button class="btn small secondary" id="choiceAll" disabled>모든 칸에 같게</button>
       <select id="kwSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✅ 정답과 같으면</option><option value="kw">🔑 키워드가 들어가면</option></select>
-      <input type="text" id="keyInput" placeholder="고른 칸의 정답 (선택)" disabled style="width:190px;padding:7px 10px;font-size:14px;">
+      <input type="hidden" id="keyInput">
       <input type="number" id="kwNeed" min="1" placeholder="모두" title="키워드가 몇 개 이상 들어가면 맞음" style="width:70px;padding:7px 6px;font-size:14px;display:none;"><span id="kwNeedTxt" class="muted" style="display:none;">개 이상</span>
       <span style="flex:1;"></span>
       <button class="btn small" id="saveBtn">저장하기</button>
+      <div id="keyBox" style="display:none;width:100%;gap:6px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--border);padding-top:8px;font-size:14px;"></div>
       <div id="lineTools" style="display:none;width:100%;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--border);padding-top:8px;font-size:14px;">
         <b style="color:#7c3aed;">📐 선분 칸</b>
         모눈 <input type="number" id="gxIn" min="1" max="80" style="width:62px;padding:6px;"> × <input type="number" id="gyIn" min="1" max="80" style="width:62px;padding:6px;"> 칸
@@ -1099,6 +1104,53 @@ async function renderTEdit(){
     const kn = document.getElementById('kwNeed'); kn.style.display = document.getElementById('kwNeedTxt').style.display = kwOn ? '' : 'none';
     if(document.activeElement !== kn) kn.value = kwOn && sb0.kwNeed ? sb0.kwNeed : '';
     document.getElementById('choiceAll').disabled = !sel;
+    const kbx = document.getElementById('keyBox');
+    if(!(kbx.contains(document.activeElement) && kd && kd.id === sel && sb0 && kd.kw === !!sb0.kw)) renderKeyBox();
+  }
+  // 정답·키워드 칸: 하나씩 칸으로 넣어요 (저장할 때는 ' / ' 와 ', ' 로 묶어요)
+  let kd = null;
+  const kClean = (s, kw) => { let v = String(s || '').trim().replace(/\//g, '÷'); if(kw) v = v.replace(/[,，]/g, ' ').trim(); return v; };
+  function keyParse(b){
+    const k = divKey(b.key || '');
+    if(!k.trim()) return [['']];
+    const g = b.kw ? k.split(/[,，]/).map(x => x.split('/').map(s => s.trim())).filter(x => x.some(Boolean)) : k.split('/').map(s => [s.trim()]).filter(x => x[0]);
+    return g.length ? g : [['']];
+  }
+  function keyCompose(groups, kw){
+    if(kw) return groups.map(g => g.map(s => kClean(s, true)).filter(Boolean).join(' / ')).filter(Boolean).join(', ');
+    return groups.map(g => kClean(g[0], false)).filter(Boolean).join(' / ');
+  }
+  function updLbl(){
+    const lbl = ed.querySelector(`.ebox[data-id="${sel}"] .lbl`);
+    if(lbl && boxes[sel]){ const n = answerBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = boxLabel(n, boxes[sel]); }
+  }
+  function renderKeyBox(){
+    const kb = document.getElementById('keyBox'), b = sel && boxes[sel];
+    if(!b || isLv(b) || isDrawing(b)){ kb.style.display = 'none'; kb.innerHTML = ''; kd = null; return; }
+    const kw = !!b.kw;
+    if(!kd || kd.id !== sel || kd.kw !== kw) kd = { id: sel, kw, groups: keyParse(b) };
+    kb.style.display = 'flex';
+    const or = '<span class="muted" style="font-size:12px;">또는</span>';
+    kb.innerHTML = (kw ? `<b>🔑 키워드</b>` : `<b>✅ 정답</b>`)
+      + kd.groups.map((g, gi) => `<span class="kgrp">${g.map((s, si) => `<input type="text" class="kin" data-g="${gi}" data-s="${si}" value="${esc(s)}" placeholder="${kw ? (si ? '비슷한 말' : `키워드 ${gi + 1}`) : `정답 ${gi + 1}`}">`).join(or)}${kw ? `<button type="button" class="kbtn" data-syn="${gi}">＋비슷한 말</button>` : ''}${kd.groups.length > 1 || g.length > 1 || g[0] ? `<button type="button" class="kx" data-del="${gi}" title="이 ${kw ? '키워드' : '정답'} 지우기">✕</button>` : ''}</span>`).join(kw ? '' : or)
+      + `<button type="button" class="btn small secondary" id="kAdd">＋ ${kw ? '키워드' : '정답'} 추가</button>`
+      + `<span class="muted" style="font-size:12px;">${kw ? '키워드가 모두(또는 정한 개수 이상) 들어가면 맞아요' : '여러 개 넣으면 그중 하나만 맞아도 정답이에요'}</span>`;
+  }
+  {
+    const kb = document.getElementById('keyBox');
+    const commit = () => { if(!kd || !boxes[sel]) return; const k = keyCompose(kd.groups, kd.kw); if(k) boxes[sel].key = k; else delete boxes[sel].key; dirty = true; updLbl(); };
+    kb.addEventListener('input', e => { const t = e.target.closest('.kin'); if(!t || !kd) return; kd.groups[+t.dataset.g][+t.dataset.s] = t.value; commit(); });
+    kb.addEventListener('click', e => {
+      const t = e.target.closest('button'); if(!t || !kd) return;
+      let focus = null;
+      if(t.id === 'kAdd'){ kd.groups.push(['']); focus = [kd.groups.length - 1, 0]; }
+      else if(t.dataset.syn !== undefined){ const g = kd.groups[+t.dataset.syn]; g.push(''); focus = [+t.dataset.syn, g.length - 1]; }
+      else if(t.dataset.del !== undefined){ kd.groups.splice(+t.dataset.del, 1); if(!kd.groups.length) kd.groups = [['']]; }
+      else return;
+      commit(); renderKeyBox();
+      if(focus){ const i = kb.querySelector(`.kin[data-g="${focus[0]}"][data-s="${focus[1]}"]`); if(i) i.focus(); }
+    });
+    kb.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.closest('.kin')){ e.preventDefault(); const a = document.getElementById('kAdd'); if(a) a.click(); } });
   }
   draw();
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -1158,8 +1210,11 @@ async function renderTEdit(){
   });
   document.getElementById('kwSel').onchange = e => {
     if(!sel || !boxes[sel]) return;
+    // 정답 ↔ 키워드를 바꾸면 적어 둔 말을 한 칸에 하나씩 옮겨요
+    const words = keyParse(boxes[sel]).flat().map(s => s.trim()).filter(Boolean);
     if(e.target.value === 'kw') boxes[sel].kw = true; else { delete boxes[sel].kw; delete boxes[sel].kwNeed; }
-    dirty = true; draw();
+    const k = keyCompose(words.map(w => [w]), !!boxes[sel].kw); if(k) boxes[sel].key = k; else delete boxes[sel].key;
+    kd = null; dirty = true; draw();
   };
   document.getElementById('kwNeed').addEventListener('input', e => {
     if(!sel || !boxes[sel]) return;
