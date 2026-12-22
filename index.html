@@ -98,6 +98,11 @@
   .box .mark.ok{background:var(--good);}
   .box .mark.no{background:var(--red);}
   .box.wrong .ans{background:rgba(214,69,65,.10);}
+  /* 빨간 펜 채점 표시 */
+  .box .pen{position:absolute;left:calc(-8% - 7px);top:calc(-22% - 7px);width:calc(116% + 14px);height:calc(144% + 14px);pointer-events:none;z-index:2;overflow:visible;}
+  .box .pen path{fill:none;stroke:#e0302a;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.88;}
+  .page .score{position:absolute;right:3%;top:1.2%;z-index:4;pointer-events:none;font-family:var(--ans-font);color:#e0302a;font-weight:700;font-size:clamp(22px,5vw,42px);line-height:1.1;padding:.12em .5em;border:3px solid #e0302a;border-radius:50%;transform:rotate(-8deg);background:rgba(255,255,255,.8);}
+  .page .score small{font-size:.6em;}
   .box select.pick{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0 2px;border:none;border-radius:3px;-webkit-appearance:none;appearance:none;text-align:center;text-align-last:center;cursor:pointer;background:rgba(255,200,60,.25);outline:1.5px dashed rgba(224,138,44,.85);font-family:var(--ans-font);color:#1d2a6b;font-weight:700;}
   .box select.pick:not(.chosen){color:#b07a2a;font-weight:500;}
   .box select.pick:focus{outline:2px solid var(--primary);}
@@ -122,6 +127,12 @@
   .ebox .lbl{position:absolute;left:-2px;top:-18px;font-size:11px;font-weight:800;color:#fff;background:var(--primary);border-radius:4px 4px 4px 0;padding:0 5px;line-height:16px;}
   .ebox.sel{border-color:#f0a500;background:rgba(255,200,60,.22);}
   .ebox.sel .lbl{background:#f0a500;}
+  .ebox.lvbox{border-color:#2fa86b;background:rgba(47,168,107,.14);}
+  .ebox.lvbox .lbl{background:#2fa86b;}
+  .ebox.lvbox.sel{border-color:#f0a500;}
+  .lvchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;}
+  .lvchips button{border:1.5px solid var(--border);background:var(--card);border-radius:16px;padding:4px 12px;font-size:13px;cursor:pointer;font-family:inherit;color:var(--text);}
+  .lvchips button.on{border-color:#e0302a;color:#e0302a;font-weight:800;background:#fff5f4;}
   .ebox .rz{position:absolute;right:-7px;bottom:-7px;width:14px;height:14px;background:#f0a500;border:2px solid #fff;border-radius:50%;display:none;cursor:nwse-resize;}
   .ebox.sel .rz{display:block;}
   .ebox.drawing{border-style:dashed;}
@@ -249,18 +260,49 @@ function orderedBoxes(boxes){
 const CIRCLED = n => n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `(${n})`;
 
 /* ---------------- 고르기 칸 ---------------- */
+// 빨간 펜: 맞으면 동그라미, 틀리면 빗금
+const PEN_O = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M52 7 C80 5 97 23 96 50 C95 79 74 95 48 94 C21 93 4 76 5 50 C6 25 23 10 44 8"/></svg>`;
+const PEN_X = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M12 90 L88 10"/></svg>`;
+const PEN_V = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><path d="M16 50 L42 80 L90 12"/></svg>`;
+// 평가 칸 (매우잘함·잘함·보통·노력요함)
+const LV_NAME = { lv4:'매우잘함', lv3:'잘함', lv2:'보통', lv1:'노력요함' };
+const LV_DEFAULT = { lv4:90, lv3:70, lv2:50 };   // 맞힌 비율(%) 기본 기준
+const isLv = b => !!(b && LV_NAME[b.choices]);
+const isEval = s => !!(s && s.kind === 'eval');   // 수행평가지만 단계(매우잘함~노력요함)를 써요
+const answerBoxes = boxes => orderedBoxes(boxes).filter(b => !isLv(b));
+function lvRules(sheet){ return { ...LV_DEFAULT, ...(sheet.levels || {}) }; }
+function levelOf(sheet, gs){
+  if(!gs || !gs.total) return null;
+  const r = gs.ok / gs.total * 100, t = lvRules(sheet);
+  return r >= t.lv4 ? 'lv4' : r >= t.lv3 ? 'lv3' : r >= t.lv2 ? 'lv2' : 'lv1';
+}
 const CHOICES = { n5:['1','2','3','4','5'], n4:['1','2','3','4'], n3:['1','2','3'], ox:['O','X'] };
 const CHOICE_NAME = { n5:'고르기 1~5', n4:'고르기 1~4', n3:'고르기 1~3', ox:'고르기 O/X' };
-function boxLabel(n, b){ return n + (b.choices && CHOICE_NAME[b.choices] ? ' · ' + CHOICE_NAME[b.choices] : '') + (b.key ? ' · 정답 ' + b.key : ''); }
+function boxLabel(n, b){
+  if(isLv(b)) return '평가: ' + LV_NAME[b.choices];
+  return n + (b.choices && CHOICE_NAME[b.choices] ? ' · ' + CHOICE_NAME[b.choices] : '')
+    + (b.key ? (b.kw ? ' · 키워드 ' + b.key + (b.kwNeed ? ` (${b.kwNeed}개 이상)` : ' (모두)') : ' · 정답 ' + b.key) : '');
+}
 
 /* ---------------- 자동 채점 ---------------- */
 // 띄어쓰기·①②·'번'·끝의 마침표는 무시하고 비교해요. 정답이 여러 개면 / 로 나눠요.
 function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/[○◯]/g, 'o').replace(/[✕×✗]/g, 'x').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
-function gradeBox(b, ans){ if(!b || !b.key) return null; const a = normAns(ans); if(!a) return false; return String(b.key).split('/').some(k => normAns(k) === a); }
-function gradeSub(sheet, answers){ let total = 0, ok = 0; orderedBoxes(sheet.boxes).forEach(b => { const g = gradeBox(b, (answers || {})[b.id]); if(g === null) return; total++; if(g) ok++; }); return { total, ok }; }
+function gradeBox(b, ans){
+  if(!b || !b.key || isLv(b)) return null;
+  const a = normAns(ans); if(!a) return false;
+  if(b.kw){
+    // 키워드 채점: 쉼표로 나눈 키워드 중 몇 개가 들어 있는지 (비슷한 말은 / 로)
+    const groups = String(b.key).split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    const hit = groups.filter(g => g.split('/').some(w => { const n = normAns(w); return n && a.includes(n); })).length;
+    const need = b.kwNeed ? Math.min(b.kwNeed, groups.length) : groups.length;
+    return hit >= need;
+  }
+  return String(b.key).split('/').some(k => normAns(k) === a);
+}
+function gradeSub(sheet, answers){ let total = 0, ok = 0; answerBoxes(sheet.boxes).forEach(b => { const g = gradeBox(b, (answers || {})[b.id]); if(g === null) return; total++; if(g) ok++; }); return { total, ok }; }
 function keyStatsHtml(sheet, subs){
   const done = Object.values(subs || {}).filter(s => s.submitted);
-  const ks = orderedBoxes(sheet.boxes).map((b, i) => ({ b, n: i + 1 })).filter(x => x.b.key);
+  const ks = answerBoxes(sheet.boxes).map((b, i) => ({ b, n: i + 1 })).filter(x => x.b.key);
   if(!ks.length || !done.length) return '';
   return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);"><div class="muted" style="font-weight:700;margin-bottom:6px;">📊 문항별 정답 (맞힌 학생 / 제출한 학생)</div><div class="row" style="gap:6px;">${ks.map(({ b, n }) => { const ok = done.filter(s => gradeBox(b, (s.answers || {})[b.id])).length, r = ok / done.length; return `<span class="badge ${r >= .8 ? 'ok' : r >= .5 ? 'wait' : 'red'}">${n}번 ${ok}/${done.length}</span>`; }).join('')}</div></div>`;
 }
@@ -296,17 +338,20 @@ function fitText(el, box, pageW){
   }
 }
 function buildSheet(container, sheet, pages, opts){
-  const { mode, answers = {}, notes = {}, onInput, onBoxClick, selectedId, grade } = opts;
+  const { mode, answers = {}, notes = {}, onInput, onBoxClick, selectedId, grade, gradeAnswers, level } = opts;
   const boxes = orderedBoxes(sheet.boxes);
-  const numOf = {}; boxes.forEach((b,i) => numOf[b.id] = i + 1);
+  const numOf = {}; boxes.filter(b => !isLv(b)).forEach((b,i) => numOf[b.id] = i + 1);
   container.innerHTML = '';
   container.classList.add('sheet');
   if(mode === 'review') container.classList.add('review');
   const fitters = [];
+  const gsum = grade ? gradeSub(sheet, gradeAnswers || answers) : null;
+  const lvl = gsum && gsum.total && isEval(sheet) ? (level || levelOf(sheet, gsum)) : null;
   pages.forEach((src, p) => {
     const page = document.createElement('div');
     page.className = 'page';
     page.innerHTML = `<img alt="" src="${src}"><div class="page-no">${p+1} / ${pages.length}</div>`;
+    if(gsum && gsum.total && p === 0) page.insertAdjacentHTML('beforeend', `<div class="score">${gsum.ok}<small>/${gsum.total}</small></div>`);
     container.appendChild(page);
     boxes.filter(b => b.p === p).forEach(b => {
       const el = document.createElement('div');
@@ -315,6 +360,10 @@ function buildSheet(container, sheet, pages, opts){
       el.dataset.id = b.id;
       const ar = sheet.pageRatio ? sheet.pageRatio[p] || 1.414 : 1.414;
       const fb = { ...b, ar };
+      if(isLv(b)){   // 평가 칸: 학생은 쓰지 않고, 채점 결과 단계에만 ✓
+        if(lvl === b.choices){ el.insertAdjacentHTML('beforeend', PEN_V); page.appendChild(el); }
+        return;
+      }
       if(mode === 'edit' && b.choices && CHOICES[b.choices]){
         const se = document.createElement('select');
         se.className = 'pick';
@@ -343,7 +392,7 @@ function buildSheet(container, sheet, pages, opts){
         fitters.push(() => fitText(d, fb, page.clientWidth));
         if(onBoxClick) el.addEventListener('click', () => onBoxClick(b.id));
       }
-      if(grade){ const g = gradeBox(b, answers[b.id]); if(g !== null){ el.classList.add(g ? 'right' : 'wrong'); el.insertAdjacentHTML('beforeend', `<div class="mark ${g ? 'ok' : 'no'}">${g ? '○' : '✕'}</div>`); } }
+      if(grade){ const g = gradeBox(b, (gradeAnswers || answers)[b.id]); if(g !== null){ el.classList.add(g ? 'right' : 'wrong'); el.insertAdjacentHTML('beforeend', g ? PEN_O : PEN_X); } }
       if(notes[b.id]) el.insertAdjacentHTML('beforeend', `<div class="num">${numOf[b.id]}</div>`);
       page.appendChild(el);
     });
@@ -356,7 +405,7 @@ function buildSheet(container, sheet, pages, opts){
   return { numOf, boxes, refit };
 }
 function notesListHtml(sheet, notes){
-  const boxes = orderedBoxes(sheet.boxes);
+  const boxes = answerBoxes(sheet.boxes);
   const items = boxes.map((b,i) => notes[b.id] ? `<div class="note-item" data-id="${b.id}"><span class="n">${i+1}</span><span>${esc(notes[b.id])}</span></div>` : '').join('');
   return items;
 }
@@ -470,6 +519,7 @@ async function renderDo(){
   const sb = document.getElementById('sheetBox');
   const { numOf } = buildSheet(sb, sheet, pages, {
     mode: locked ? 'view' : 'edit', answers: working, notes,
+    grade: !!(sheet.showGrade && sub && sub.submitted && sub.answers), gradeAnswers: sub ? sub.answers : null, level: sub ? sub.level : null,
     onInput: (id, v) => { working[id] = v; scheduleAutosave(); }
   });
   // 첨삭 받은 칸을 누르면 칸 바로 아래에 첨삭 말풍선
@@ -514,7 +564,7 @@ async function renderDo(){
   }
   document.getElementById('draftBtn').onclick = () => saveDraft(false);
   document.getElementById('submitBtn').onclick = async () => {
-    const boxes = orderedBoxes(sheet.boxes);
+    const boxes = answerBoxes(sheet.boxes);
     const emptyN = boxes.filter(b => !(working[b.id] || '').trim()).length;
     const btn = document.getElementById('submitBtn');
     if(emptyN && btn.dataset.confirm !== '1'){
@@ -525,7 +575,7 @@ async function renderDo(){
     btn.disabled = true; clearTimeout(timer);
     try{
       await ensureSub();
-      const upd = { answers: working, draft: null, draftAt: null, submitted: true, teacherSent: false, teacherDone: false, updatedAt: Date.now(), submittedAt: Date.now() };
+      const upd = { answers: working, draft: null, draftAt: null, submitted: true, teacherSent: false, teacherDone: false, level: null, updatedAt: Date.now(), submittedAt: Date.now() };
       if(sub && sub.teacherSent && sub.notes){ upd.prevNotes = sub.notes; upd.prevComment = sub.comment || null; }
       if(sub && sub.teacherSent){ upd.notes = null; }
       await R(`subs/${sid}/${subId}`).update(upd);
@@ -565,6 +615,11 @@ async function renderTHome(){
         <div class="grow"><label>날짜 (이 날부터 학생 화면에 떠요)</label><input type="date" id="tDate" value="${todayStr()}"></div>
       </div>
       <label>설명 (선택)</label><textarea id="tDesc" rows="2" placeholder="예: 교과서 54쪽을 보고 빈칸을 채워 보세요."></textarea>
+      <label>종류</label>
+      <div class="row" style="gap:18px;">
+        <label class="checkbox-row" style="margin:0;cursor:pointer;"><input type="radio" name="tKind" value="ws" checked> 📄 학습지</label>
+        <label class="checkbox-row" style="margin:0;cursor:pointer;"><input type="radio" name="tKind" value="eval"> 🏅 수행평가지 <span class="muted">(매우잘함·잘함·보통·노력요함 단계 표시)</span></label>
+      </div>
       <label>PDF 파일</label><input type="file" id="tFile" accept="application/pdf,.pdf" style="width:100%;font-size:14px;">
       <button class="btn" id="uploadBtn" style="width:100%;">올리고 빈칸 그리러 가기</button>
       <div id="upState" class="muted" style="margin-top:8px;"></div>
@@ -606,7 +661,7 @@ async function loadTList(){
     const toCheck = list.filter(x => x.submitted && !x.teacherSent && !x.teacherDone).length;
     const d = sheetDate(s);
     return `<div class="item" data-id="${id}">
-      <div style="min-width:0;flex:1;"><div class="title">${esc(s.title)} ${!s.ready ? '<span class="badge wait">빈칸 그리기 전</span>' : ''} ${toCheck ? `<span class="badge red">확인할 것 ${toCheck}</span>` : ''}</div>
+      <div style="min-width:0;flex:1;"><div class="title">${esc(s.title)} ${isEval(s) ? '<span class="badge star">🏅 수행평가</span>' : ''} ${!s.ready ? '<span class="badge wait">빈칸 그리기 전</span>' : ''} ${toCheck ? `<span class="badge red">확인할 것 ${toCheck}</span>` : ''}</div>
       <div class="muted">${d === todayStr() ? '오늘 ' : ''}${d.replace(/-/g,'.')} · 칸 ${Object.keys(s.boxes || {}).length}개 · 제출 ${list.filter(x => x.submitted).length}명</div></div>
       <div class="row" style="gap:6px;flex-wrap:nowrap;">
         <button class="btn small secondary" data-toggle="${id}">${s.open === false ? '다시 열기' : '닫기'}</button>
@@ -668,7 +723,8 @@ async function uploadPdf(){
     const pages = {}; images.forEach((img, i) => pages[i] = img);
     await R(`pages/${ref.key}`).set(pages);
     await ref.set({ title, desc: document.getElementById('tDesc').value.trim(), scheduledDate: document.getElementById('tDate').value || todayStr(),
-      createdAt: Date.now(), open: true, ready: false, pageCount: images.length, pageRatio: ratios });
+      createdAt: Date.now(), open: true, ready: false, pageCount: images.length, pageRatio: ratios,
+      kind: (document.querySelector('input[name="tKind"]:checked') || {}).value === 'eval' ? 'eval' : null });
     pageCache[ref.key] = images;
     state.sheetId = ref.key; state.view = 'tEdit'; render();
   }catch(e){
@@ -689,14 +745,16 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 학습지에 인쇄된 매우잘함·잘함·보통·노력요함 칸 위에 네모를 그리고 <b>평가: 매우잘함</b> 같은 칸 종류로 바꾸면, 채점 결과에 맞는 칸에 빨간 ✓가 표시돼요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
       <button class="btn small danger" id="delBtn" disabled>선택한 칸 지우기</button>
-      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option></select>
+      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
       <button class="btn small secondary" id="choiceAll" disabled>모든 칸에 같게</button>
+      <select id="kwSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✅ 정답과 같으면</option><option value="kw">🔑 키워드가 들어가면</option></select>
       <input type="text" id="keyInput" placeholder="고른 칸의 정답 (선택)" disabled style="width:190px;padding:7px 10px;font-size:14px;">
+      <input type="number" id="kwNeed" min="1" placeholder="모두" title="키워드가 몇 개 이상 들어가면 맞음" style="width:70px;padding:7px 6px;font-size:14px;display:none;"><span id="kwNeedTxt" class="muted" style="display:none;">개 이상</span>
       <span style="flex:1;"></span>
       <button class="btn small" id="saveBtn">저장하기</button>
     </div>
@@ -711,11 +769,11 @@ async function renderTEdit(){
     ed.appendChild(page);
   });
   function draw(){
-    const ord = orderedBoxes(boxes); const num = {}; ord.forEach((b,i) => num[b.id] = i+1);
+    const ord = orderedBoxes(boxes); const num = {}; ord.filter(b => !isLv(b)).forEach((b,i) => num[b.id] = i+1);
     ed.querySelectorAll('.ebox').forEach(e => e.remove());
     ord.forEach(b => {
       const page = ed.children[b.p]; if(!page) return;
-      const el = document.createElement('div'); el.className = 'ebox' + (b.id === sel ? ' sel' : ''); el.dataset.id = b.id;
+      const el = document.createElement('div'); el.className = 'ebox' + (b.id === sel ? ' sel' : '') + (isLv(b) ? ' lvbox' : ''); el.dataset.id = b.id;
       el.style.cssText = `left:${b.x*100}%;top:${b.y*100}%;width:${b.w*100}%;height:${b.h*100}%;`;
       el.innerHTML = `<span class="lbl">${esc(boxLabel(num[b.id], b))}</span><span class="rz"></span>`;
       page.appendChild(el);
@@ -725,6 +783,12 @@ async function renderTEdit(){
     const ki = document.getElementById('keyInput'); ki.disabled = !sel;
     if(document.activeElement !== ki) ki.value = sel && boxes[sel] ? (boxes[sel].key || '') : '';
     const cs = document.getElementById('choiceSel'); cs.disabled = !sel; cs.value = sel && boxes[sel] ? (boxes[sel].choices || '') : '';
+    const sb0 = sel && boxes[sel], lvSel = isLv(sb0), kwOn = !!(sb0 && sb0.kw && !lvSel);
+    const ks = document.getElementById('kwSel'); ks.disabled = !sel || lvSel; ks.value = kwOn ? 'kw' : '';
+    ki.disabled = !sel || lvSel;
+    ki.placeholder = kwOn ? '키워드 (쉼표로) 예: 물, 증발/날아, 구름' : '고른 칸의 정답 (선택)'; ki.style.width = kwOn ? '280px' : '190px';
+    const kn = document.getElementById('kwNeed'); kn.style.display = document.getElementById('kwNeedTxt').style.display = kwOn ? '' : 'none';
+    if(document.activeElement !== kn) kn.value = kwOn && sb0.kwNeed ? sb0.kwNeed : '';
     document.getElementById('choiceAll').disabled = !sel;
   }
   draw();
@@ -780,7 +844,18 @@ async function renderTEdit(){
     if(!sel || !boxes[sel]) return;
     const v = e.target.value.trim(); if(v) boxes[sel].key = v; else delete boxes[sel].key; dirty = true;
     const lbl = ed.querySelector(`.ebox[data-id="${sel}"] .lbl`);
-    if(lbl){ const n = orderedBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = boxLabel(n, boxes[sel]); }
+    if(lbl){ const n = answerBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = boxLabel(n, boxes[sel]); }
+  });
+  document.getElementById('kwSel').onchange = e => {
+    if(!sel || !boxes[sel]) return;
+    if(e.target.value === 'kw') boxes[sel].kw = true; else { delete boxes[sel].kw; delete boxes[sel].kwNeed; }
+    dirty = true; draw();
+  };
+  document.getElementById('kwNeed').addEventListener('input', e => {
+    if(!sel || !boxes[sel]) return;
+    const v = parseInt(e.target.value, 10); if(v > 0) boxes[sel].kwNeed = v; else delete boxes[sel].kwNeed; dirty = true;
+    const lbl = ed.querySelector(`.ebox[data-id="${sel}"] .lbl`);
+    if(lbl){ const n = answerBoxes(boxes).findIndex(b => b.id === sel) + 1; lbl.textContent = boxLabel(n, boxes[sel]); }
   });
   document.getElementById('choiceSel').onchange = e => {
     if(!sel || !boxes[sel]) return;
@@ -822,7 +897,16 @@ async function renderTSheet(){
       <div class="row" style="gap:8px;">
         <button class="btn small secondary" id="editBtn">✏️ 빈칸 고치기</button>
         <button class="btn small secondary" id="printBtn">🖨️ 인쇄하기</button>
+        <select id="kindSel" title="종류" style="width:auto;padding:6px 8px;font-size:13px;"><option value="">📄 학습지</option><option value="eval" ${isEval(sheet) ? 'selected' : ''}>🏅 수행평가지</option></select>
+        ${Object.values(sheet.boxes || {}).some(b => b.key) ? `<label class="checkbox-row" style="margin:0 0 0 6px;cursor:pointer;font-weight:600;"><input type="checkbox" id="showGradeBox" ${sheet.showGrade ? 'checked' : ''}> 학생에게도 채점 보여주기 <span class="muted" style="font-weight:400;">(제출한 뒤에 보여요)</span></label>` : ''}
       </div>
+      ${isEval(sheet) && Object.values(sheet.boxes || {}).some(b => b.key) ? (() => { const t = lvRules(sheet); return `<details style="margin-top:8px;"><summary class="muted" style="cursor:pointer;font-weight:700;">🏅 단계 기준 (맞힌 비율) · 매우잘함 ${t.lv4}% · 잘함 ${t.lv3}% · 보통 ${t.lv2}% 이상</summary>
+        <div class="row" style="gap:6px;margin-top:8px;font-size:14px;">
+          매우잘함 <input type="number" id="lvA" value="${t.lv4}" min="0" max="100" style="width:68px;padding:6px;">% 이상 ·
+          잘함 <input type="number" id="lvB" value="${t.lv3}" min="0" max="100" style="width:68px;padding:6px;">% 이상 ·
+          보통 <input type="number" id="lvC" value="${t.lv2}" min="0" max="100" style="width:68px;padding:6px;">% 이상 · 그 아래는 노력요함
+          <button class="btn small" id="lvSave">저장</button><button class="btn small secondary" id="lvReset">기본값으로</button>
+        </div></details>`; })() : ''}
       <div id="rosterBox" style="margin-top:6px;"></div>
     </div>
     <div class="card"><h2 style="font-size:16px;">📮 제출한 학습지</h2><div id="subsBox" class="loading">불러오는 중...</div></div>
@@ -831,6 +915,21 @@ async function renderTSheet(){
   document.getElementById('backBtn').onclick = () => { stopLive(); state.view='tHome'; render(); };
   document.getElementById('editBtn').onclick = () => { stopLive(); state.view='tEdit'; render(); };
   document.getElementById('printBtn').onclick = () => { stopLive(); state.view='tPrint'; render(); };
+  document.getElementById('kindSel').onchange = e => R(`sheets/${sid}`).update({ kind: e.target.value || null }).then(() => {
+    showMsg(e.target.value ? '수행평가지로 바꿨어요. 단계(매우잘함~노력요함)가 표시돼요.' : '학습지로 바꿨어요. 단계는 표시하지 않아요.'); render();
+  });
+  const lvSave = document.getElementById('lvSave');
+  if(lvSave){
+    const saveLv = v => R(`sheets/${sid}/levels`).set(v).then(() => { sheet.levels = v; showMsg('단계 기준을 저장했어요.'); render(); });
+    lvSave.onclick = () => {
+      const a = +document.getElementById('lvA').value, b = +document.getElementById('lvB').value, c = +document.getElementById('lvC').value;
+      if(!(a >= b && b >= c && c >= 0 && a <= 100)){ showMsg('매우잘함 ≥ 잘함 ≥ 보통 순서로 넣어 주세요.'); return; }
+      saveLv({ lv4: a, lv3: b, lv2: c });
+    };
+    document.getElementById('lvReset').onclick = () => saveLv(null);
+  }
+  const sgb = document.getElementById('showGradeBox');
+  if(sgb) sgb.onchange = () => R(`sheets/${sid}`).update({ showGrade: sgb.checked || null }).then(() => { sheet.showGrade = sgb.checked; showMsg(sgb.checked ? '학생이 제출하면 자기 학습지에서 채점(○ /)을 볼 수 있어요.' : '학생에게 채점을 숨겼어요.'); });
   liveRef = R(`subs/${sid}`);
   liveCb = snap => { if(state.view !== 'tSheet' || state.sheetId !== sid) return; if(document.querySelector('.del-x.confirming')) return; drawSubs(snap.val() || {}); };
   liveRef.on('value', liveCb);
@@ -864,10 +963,10 @@ async function renderTSheet(){
     box.innerHTML = sub.length ? sub.map(([id, s]) => {
       const rk = rank(s); const head = rk !== last ? `<div class="group-head" style="color:${colors[rk]};">${labels[rk]} (${sub.filter(([,x]) => rank(x) === rk).length})</div>` : ''; last = rk;
       const gs = gradeSub(sheet, s.answers);
-      const total = Object.keys(sheet.boxes || {}).length, filled = Object.values(s.answers || {}).filter(v => (v||'').trim()).length;
+      const total = answerBoxes(sheet.boxes).length, filled = Object.values(s.answers || {}).filter(v => (v||'').trim()).length;
       return `${head}<div class="item" data-id="${id}">
         <div><b>${esc(s.number)}번 ${esc(s.name)}</b> ${s.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''} ${s.prevNotes && !s.teacherSent && !s.teacherDone ? '<span class="badge sent">고쳐서 다시 냄</span>' : ''} ${s.draft ? '<span class="badge gray">고치는 중</span>' : ''}
-        <div class="muted">${filled}/${total}칸 채움${gs.total ? ` · <b style="color:${gs.ok === gs.total ? 'var(--good)' : 'var(--red)'};">정답 ${gs.ok}/${gs.total}</b>` : ''}</div></div>
+        <div class="muted">${filled}/${total}칸 채움${gs.total ? ` · <b style="color:${gs.ok === gs.total ? 'var(--good)' : 'var(--red)'};">정답 ${gs.ok}/${gs.total}</b>${isEval(sheet) ? ` · ${LV_NAME[s.level || levelOf(sheet, gs)]}${s.level ? ' (직접)' : ''}` : ''}` : ''}</div></div>
         <div class="row" style="gap:6px;flex-wrap:nowrap;"><span style="color:var(--primary);font-size:14px;">확인하기 ›</span><button class="del-x" data-del="${id}" title="삭제">×</button></div></div>`;
     }).join('') : `<div class="empty">아직 제출한 학생이 없어요.</div>`;
     box.querySelectorAll('.item').forEach(el => el.onclick = e => { if(e.target.closest('button')) return; openReview(el.dataset.id); });
@@ -905,10 +1004,12 @@ async function renderTReview(){
         ${sub.teacherDone ? '<span class="badge ok">완료</span>' : sub.teacherSent ? '<span class="badge sent">첨삭 보냄</span>' : '<span class="badge red">확인 전</span>'}
         ${sub.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''}
         ${sub.draft ? '<span class="badge gray">학생이 고치는 중 (임시저장)</span>' : ''}
-        ${gr.total ? `<span class="badge ${gr.ok === gr.total ? 'ok' : 'red'}">자동 채점 ${gr.ok}/${gr.total}</span>` : ''}
+        ${gr.total ? `<span class="badge ${gr.ok === gr.total ? 'ok' : 'red'}">자동 채점 ${gr.ok}/${gr.total}${isEval(sheet) ? ' · ' + LV_NAME[sub.level || levelOf(sheet, gr)] : ''}</span>` : ''}
         ${gr.total > gr.ok ? '<button class="btn small danger" id="wrongBtn" style="margin-left:auto;">✕ 칸에 모두 첨삭 넣기</button>' : ''}
       </div>
       <div class="notice" style="margin:10px 0 0;">고칠 칸을 누르면 칸 바로 아래에 첨삭 창이 떠요. 첨삭을 쓴 칸은 학생 화면에 <b style="color:var(--red);">빨간 칸</b>과 번호로 보여요. 빨갛게 칠해진 칸은 학생이 비워 둔 칸이에요. 정답을 넣어 둔 칸은 <b style="color:var(--good);">○</b> 맞음, <b style="color:var(--red);">✕</b> 틀림으로 자동 채점돼요.</div>
+      ${gr.total && isEval(sheet) ? `<div class="lvchips"><b style="font-size:13px;">단계</b>${['lv4','lv3','lv2','lv1'].map(k => `<button type="button" data-lv="${k}" class="${(sub.level || levelOf(sheet, gr)) === k ? 'on' : ''}">${LV_NAME[k]}</button>`).join('')}
+        <span class="muted">${sub.level ? `직접 정함 · <button type="button" class="linkbtn" data-lv="auto" style="padding:0;">자동으로 되돌리기</button>` : `자동 (맞힌 비율 ${Math.round(gr.ok / gr.total * 100)}%)`}</span></div>` : ''}
     </div>
     <div id="rvSheet"></div>
     ${sub.prevNotes ? `<details class="card" style="margin-top:16px;"><summary style="cursor:pointer;font-weight:700;color:var(--muted);">🕘 지난번에 보낸 첨삭</summary><div style="margin-top:10px;">${notesListHtml(sheet, sub.prevNotes)}${sub.prevComment ? `<div class="overall">${esc(sub.prevComment)}</div>` : ''}</div></details>` : ''}
@@ -929,7 +1030,12 @@ async function renderTReview(){
   document.getElementById('nextBtn').onclick = () => nextId && go(nextId);
   const rv = document.getElementById('rvSheet');
   const pick = id => { sel = id; refresh(); drawPanel(); };
-  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, grade: true, onBoxClick: id => { if(id !== sel) pick(id); } });
+  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, grade: true, level: sub.level, onBoxClick: id => { if(id !== sel) pick(id); } });
+  document.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
+    const auto = levelOf(sheet, gr), v = b.dataset.lv === 'auto' || b.dataset.lv === auto ? null : b.dataset.lv;
+    await R(`subs/${sid}/${subId}`).update({ level: v });
+    showMsg(v ? `'${LV_NAME[v]}'으로 정했어요.` : '자동 단계로 되돌렸어요.'); go(subId);
+  });
   // 다시 그리지 않고 칸 표시만 바꿔요 (화면이 움직이지 않게)
   function refresh(){
     rv.querySelectorAll('.box').forEach(bx => {
@@ -951,7 +1057,7 @@ async function renderTReview(){
     const panel = document.createElement('div'); panel.className = 'pop';
     panel.innerHTML = `
       <div class="row" style="margin-bottom:6px;"><b class="grow">${n}번 칸 첨삭</b><button class="btn small secondary" id="npClose">닫기</button></div>
-      <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${esc((sub.answers || {})[sel] || '(비어 있음)')}</span>${(sheet.boxes[sel] || {}).key ? ` · 정답: <b style="color:var(--good);">${esc(sheet.boxes[sel].key)}</b>` : ''}</div>
+      <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${esc((sub.answers || {})[sel] || '(비어 있음)')}</span>${(sheet.boxes[sel] || {}).key ? ` · ${sheet.boxes[sel].kw ? '키워드' : '정답'}: <b style="color:var(--good);">${esc(sheet.boxes[sel].key)}</b>${sheet.boxes[sel].kw ? (sheet.boxes[sel].kwNeed ? ` (${sheet.boxes[sel].kwNeed}개 이상)` : ' (모두)') : ''}` : ''}</div>
       <textarea id="npText" rows="2" placeholder="이 칸에 대한 첨삭을 써 주세요">${esc(notes[sel] || '')}</textarea>
       <div class="quick">${['다시 생각해 볼까요?','맞춤법을 확인해요.','조금 더 자세히 써요.','교과서를 다시 찾아봐요.','빈칸을 채워요.'].map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
       <div class="row" style="margin-top:8px;"><button class="btn small" id="npSave">첨삭 넣기</button>${notes[sel] ? '<button class="btn small danger" id="npDel">첨삭 지우기</button>' : ''}</div>
@@ -1020,7 +1126,7 @@ async function renderTPrint(){
     chosen.forEach((s, si) => {
       const notes = withNotes ? (s.notes || {}) : {};
       const holder = document.createElement('div');
-      buildSheet(holder, sheet, pages, { mode:'print', answers: s.answers || {}, notes, grade: withNotes });
+      buildSheet(holder, sheet, pages, { mode:'print', answers: s.answers || {}, notes, grade: withNotes, level: s.level });
       const pageEls = [...holder.querySelectorAll('.page')];
       const noteHtml = withNotes ? notesListHtml(sheet, notes) + (s.comment ? `<div class="overall" style="margin-top:6px;">${esc(s.comment)}</div>` : '') : '';
       let count = 0;
