@@ -131,6 +131,18 @@
   .ebox.lvbox .lbl{background:#2fa86b;}
   .ebox.lvbox.sel{border-color:#f0a500;}
   .ebox .qline{position:absolute;top:0;bottom:0;border-left:1.5px dashed #2fa86b;pointer-events:none;}
+  /* 그리기 칸 */
+  .box.drawbox{outline:1.5px dashed rgba(124,58,237,.65);border-radius:3px;background:rgba(124,58,237,.035);}
+  .box .pad{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;display:block;}
+  .box .padtools{position:absolute;right:0;top:-30px;display:flex;gap:4px;z-index:5;}
+  .box .padtools button{font-size:12px;padding:3px 9px;border-radius:12px;border:1px solid #d9cdf7;background:#fff;color:#5b21b6;cursor:pointer;font-family:inherit;}
+  .box .drw,.ebox .drw{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;}
+  .drw line,.drw path{vector-effect:non-scaling-stroke;}
+  .ebox.drawe{border-color:#7c3aed;background:rgba(124,58,237,.06);}
+  .ebox.drawe .lbl{background:#7c3aed;}
+  .ebox.ansmode{border-color:#16a34a;border-width:2.5px;background:rgba(22,163,74,.05);}
+  .ebox .pad{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair;}
+  .mkrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed var(--border);}
   .lvchips{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;}
   .lvchips button{border:1.5px solid var(--border);background:var(--card);border-radius:16px;padding:4px 12px;font-size:13px;cursor:pointer;font-family:inherit;color:var(--text);}
   .lvchips button.on{border-color:#e0302a;color:#e0302a;font-weight:800;background:#fff5f4;}
@@ -260,6 +272,147 @@ function orderedBoxes(boxes){
 }
 const CIRCLED = n => n <= 20 ? String.fromCharCode(0x2460 + n - 1) : `(${n})`;
 
+/* ---------------- 그리기 칸 (선분 · 자유 그리기) ---------------- */
+const isLine = b => !!(b && b.choices === 'line');
+const isDraw = b => !!(b && b.choices === 'draw');
+const isDrawing = b => isLine(b) || isDraw(b);
+function parseDrawing(v){ try{ const o = JSON.parse(v || ''); return o && typeof o === 'object' ? o : {}; }catch(e){ return {}; } }
+const gcd = (a, b) => { a = Math.abs(a); b = Math.abs(b); while(b){ [a, b] = [b, a % b]; } return a; };
+const lineStep = b => b.lineMode === 'axis' ? 0.5 : 1;   // 대칭축은 모눈 반 칸에도 붙어요
+// 선분을 가장 작은 조각으로 나눠요 → 길게 한 번 그어도, 나눠 그어도 똑같이 봐요
+function segPieces(segs){
+  const set = new Set();
+  (segs || []).forEach(s => {
+    const [x1, y1, x2, y2] = s.map(v => Math.round(v * 2));
+    const dx = x2 - x1, dy = y2 - y1, g = gcd(dx, dy); if(!g) return;
+    const sx = dx / g, sy = dy / g;
+    for(let k = 0; k < g; k++){
+      const a = [x1 + k * sx, y1 + k * sy], c = [a[0] + sx, a[1] + sy];
+      const [p, q] = (a[0] < c[0] || (a[0] === c[0] && a[1] < c[1])) ? [a, c] : [c, a];
+      set.add(p.join(',') + '-' + q.join(','));
+    }
+  });
+  return set;
+}
+// 직선으로 봐요 (대칭축): 어디서부터 어디까지 그었든 같은 직선이면 같아요
+function lineKeys(segs){
+  const set = new Set();
+  (segs || []).forEach(s => {
+    const [x1, y1, x2, y2] = s.map(v => Math.round(v * 2));
+    let a = y2 - y1, b = x1 - x2; if(!a && !b) return;
+    let c = -(a * x1 + b * y1); const g = gcd(gcd(a, b), c) || 1; a /= g; b /= g; c /= g;
+    if(a < 0 || (a === 0 && b < 0)){ a = -a; b = -b; c = -c; }
+    set.add(a + ',' + b + ',' + c);
+  });
+  return set;
+}
+const sameSet = (A, B) => A.size === B.size && [...A].every(x => B.has(x));
+function gradeLine(b, ans){
+  if(!b.lines || !b.lines.length) return null;
+  const st = parseDrawing(ans).l || [];
+  if(!st.length) return false;
+  return b.lineMode === 'axis' ? sameSet(lineKeys(st), lineKeys(b.lines)) : sameSet(segPieces(st), segPieces(b.lines));
+}
+// 그린 답을 그림(SVG)으로
+function drawingSvg(b, v, color){
+  color = color || '#1d4ed8';
+  if(isLine(b)){
+    const gx = b.gx || 10, gy = b.gy || 10;
+    const ls = (v.l || []).map(([x1, y1, x2, y2]) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`).join('');
+    return `<svg class="drw" viewBox="0 0 ${gx} ${gy}" preserveAspectRatio="none"><g stroke="${color}" stroke-width="3" stroke-linecap="round">${ls}</g></svg>`;
+  }
+  const ps = (v.s || []).map(s => { let d = ''; for(let i = 0; i < s.length; i += 2) d += (i ? 'L' : 'M') + (s[i] * 100).toFixed(1) + ' ' + (s[i + 1] * 100).toFixed(1); if(s.length === 2) d += 'l0.2 0'; return `<path d="${d}"/>`; }).join('');
+  return `<svg class="drw" viewBox="0 0 100 100" preserveAspectRatio="none"><g fill="none" stroke="${color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">${ps}</g></svg>`;
+}
+function gridSvg(b){
+  const gx = b.gx || 10, gy = b.gy || 10; let s = '';
+  for(let i = 0; i <= gx; i++) s += `<line x1="${i}" y1="0" x2="${i}" y2="${gy}"/>`;
+  for(let j = 0; j <= gy; j++) s += `<line x1="0" y1="${j}" x2="${gx}" y2="${j}"/>`;
+  return `<svg class="drw" viewBox="0 0 ${gx} ${gy}" preserveAspectRatio="none"><g stroke="#7c3aed" stroke-opacity=".45" stroke-width="1">${s}</g></svg>`;
+}
+// 그리기 판: 선분 칸은 모눈 점에 '착' 붙는 곧은 선, 자유 그리기 칸은 펜
+function makeDrawPad(boxEl, b, value, onChange, color){
+  const M = 14;   // 칸 가장자리 점도 잘 잡히게 그리기 판을 칸보다 조금 크게
+  const cv = document.createElement('canvas'); cv.className = 'pad'; boxEl.appendChild(cv);
+  cv.style.cssText = `left:-${M}px;top:-${M}px;width:calc(100% + ${2 * M}px);height:calc(100% + ${2 * M}px);right:auto;bottom:auto;`;
+  const line = isLine(b), gx = b.gx || 10, gy = b.gy || 10, step = lineStep(b), ctx = cv.getContext('2d');
+  const data = line ? { l: ((value && value.l) || []).map(s => s.slice()) } : { s: ((value && value.s) || []).map(s => s.slice()) };
+  let cur = null;
+  const dpr = () => window.devicePixelRatio || 1, off = () => M * dpr();
+  const W = () => cv.width - 2 * off(), H = () => cv.height - 2 * off();   // 칸 안쪽 크기
+  const fromG = (x, y) => [off() + x / gx * W(), off() + y / gy * H()];
+  function paint(){
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.strokeStyle = color || '#1d4ed8'; ctx.lineCap = ctx.lineJoin = 'round';
+    if(line){
+      ctx.fillStyle = 'rgba(124,58,237,.45)';
+      for(let i = 0; i <= gx + 1e-9; i += step) for(let j = 0; j <= gy + 1e-9; j += step){ const [x, y] = fromG(i, j); ctx.beginPath(); ctx.arc(x, y, ((i % 1) || (j % 1) ? 1.1 : 1.9) * dpr(), 0, 7); ctx.fill(); }
+      ctx.lineWidth = 3 * dpr();
+      [...data.l, ...(cur ? [cur] : [])].forEach(([x1, y1, x2, y2]) => { const a = fromG(x1, y1), c = fromG(x2, y2); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(c[0], c[1]); ctx.stroke(); });
+      if(cur){ const a = fromG(cur[0], cur[1]); ctx.fillStyle = color || '#1d4ed8'; ctx.beginPath(); ctx.arc(a[0], a[1], 4 * dpr(), 0, 7); ctx.fill(); }
+    } else {
+      ctx.lineWidth = 2.5 * dpr();
+      [...data.s, ...(cur ? [cur] : [])].forEach(s => { ctx.beginPath(); for(let i = 0; i < s.length; i += 2){ const x = off() + s[i] * W(), y = off() + s[i + 1] * H(); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } if(s.length === 2) ctx.lineTo(off() + s[0] * W() + 0.5, off() + s[1] * H()); ctx.stroke(); });
+    }
+  }
+  const pt = e => { const r = cv.getBoundingClientRect(), c01 = v => Math.max(0, Math.min(1, v)); return [c01((e.clientX - r.left - M) / (r.width - 2 * M)), c01((e.clientY - r.top - M) / (r.height - 2 * M))]; };
+  const snap = ([u, v]) => [Math.max(0, Math.min(gx, Math.round(u * gx / step) * step)), Math.max(0, Math.min(gy, Math.round(v * gy / step) * step))];
+  cv.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try{ cv.setPointerCapture(e.pointerId); }catch(err){}
+    if(line){ const s = snap(pt(e)); cur = [s[0], s[1], s[0], s[1]]; }
+    else { const [u, v] = pt(e); cur = [+u.toFixed(3), +v.toFixed(3)]; }
+    paint();
+  });
+  cv.addEventListener('pointermove', e => {
+    if(!cur) return; e.preventDefault();
+    if(line){ const s = snap(pt(e)); cur[2] = s[0]; cur[3] = s[1]; }
+    else { const [u, v] = pt(e), n = cur.length; if(Math.hypot(u - cur[n - 2], v - cur[n - 1]) > 0.004) cur.push(+u.toFixed(3), +v.toFixed(3)); }
+    paint();
+  });
+  const end = () => {
+    if(!cur) return;
+    if(line){ if(cur[0] !== cur[2] || cur[1] !== cur[3]) data.l.push(cur); } else data.s.push(cur);
+    cur = null; paint(); onChange && onChange(data);
+  };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  const size = () => { const r = boxEl.getBoundingClientRect(); cv.width = Math.max(1, Math.round((r.width + 2 * M) * dpr())); cv.height = Math.max(1, Math.round((r.height + 2 * M) * dpr())); paint(); };
+  return { size, undo(){ (line ? data.l : data.s).pop(); paint(); onChange && onChange(data); }, clear(){ (line ? data.l : data.s).length = 0; paint(); onChange && onChange(data); }, data };
+}
+// 그림에서 모눈을 찾아 칸 크기·위치를 맞춰요 (네모 안에서 같은 간격으로 반복되는 줄을 찾아요)
+function detectGrid(img, b){
+  const IW = img.naturalWidth, IH = img.naturalHeight; if(!IW || !IH) return null;
+  const x0 = Math.max(0, Math.floor(b.x * IW)), y0 = Math.max(0, Math.floor(b.y * IH));
+  const w = Math.min(IW - x0, Math.round(b.w * IW)), h = Math.min(IH - y0, Math.round(b.h * IH));
+  if(w < 24 || h < 24) return null;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(img, x0, y0, w, h, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h).data, col = new Float64Array(w), row = new Float64Array(h);
+  for(let y = 0; y < h; y++) for(let x = 0; x < w; x++){ const i = (y * w + x) * 4, dk = 255 - (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11); col[x] += dk; row[y] += dk; }
+  const fit = prof => {
+    const n = prof.length, mean = prof.reduce((a, v) => a + v, 0) / n, p = Array.from(prof, v => v - mean);
+    const ac = [0]; let mx = 0;
+    for(let L = 1; L <= n / 2; L++){ let s = 0; for(let i = 0; i + L < n; i++) s += p[i] * p[i + L]; ac[L] = s / (n - L); if(L >= 5 && ac[L] > mx) mx = ac[L]; }
+    if(mx <= 0) return null;
+    let lag = 0;
+    for(let L = 5; L < ac.length - 1; L++){ if(ac[L] >= mx * 0.6 && ac[L] >= ac[L - 1] && ac[L] >= ac[L + 1]){ lag = L; break; } }
+    if(!lag) return null;
+    // 몇 칸을 묶어 주기를 더 정확하게
+    let off = 0, best = -1;
+    for(let o = 0; o < lag; o++){ let s = 0; for(let i = o; i < n; i += lag) s += prof[i]; if(s > best){ best = s; off = o; } }
+    const top = Math.max(...prof), cut = mean + (top - mean) * 0.3, pos = [];
+    for(let i = off; i < n; i += lag){ let bi = i, bv = -1; for(let k = Math.max(0, i - 2); k <= Math.min(n - 1, i + 2); k++) if(prof[k] > bv){ bv = prof[k]; bi = k; } if(bv >= cut) pos.push(bi); }
+    if(pos.length < 2) return null;
+    const first = pos[0], last = pos[pos.length - 1], cells = Math.round((last - first) / lag);
+    return cells >= 1 ? { first, last, cells } : null;
+  };
+  const fx = fit(col), fy = fit(row); if(!fx || !fy) return null;
+  const r4 = v => +v.toFixed(4);
+  return { x: r4((x0 + fx.first) / IW), y: r4((y0 + fy.first) / IH), w: r4((fx.last - fx.first) / IW), h: r4((fy.last - fy.first) / IH), gx: fx.cells, gy: fy.cells };
+}
+function gradeEff(b, ans, marks){ const m = marks && marks[b.id]; return m === 'o' ? true : m === 'x' ? false : gradeBox(b, ans); }
+const hasGrade = b => !!b && !isLv(b) && (!!b.key || isDraw(b) || (isLine(b) && !!(b.lines && b.lines.length)));
+
 /* ---------------- 고르기 칸 ---------------- */
 // 빨간 펜: 맞으면 동그라미, 틀리면 빗금
 const PEN_O = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M52 7 C80 5 97 23 96 50 C95 79 74 95 48 94 C21 93 4 76 5 50 C6 25 23 10 44 8"/></svg>`;
@@ -309,6 +462,8 @@ function levelOf(sheet, gs){
 const CHOICES = { n5:['1','2','3','4','5'], n4:['1','2','3','4'], n3:['1','2','3'], ox:['O','X'] };
 const CHOICE_NAME = { n5:'고르기 1~5', n4:'고르기 1~4', n3:'고르기 1~3', ox:'고르기 O/X' };
 function boxLabel(n, b){
+  if(isLine(b)) return `${n} · 📐 선분 그리기 (모눈 ${b.gx || 10}×${b.gy || 10}칸${b.lines && b.lines.length ? ` · 정답 선 ${b.lines.length}개` : ' · 정답 선을 그어 주세요'}${b.lineMode === 'axis' ? ' · 직선으로 채점' : ''})`;
+  if(isDraw(b)) return `${n} · 🖍️ 자유 그리기 (선생님이 ○/ 채점)`;
   if(isLv(b)) return b.choices === 'lvrow' ? '평가 결과 (4칸: 매우잘함·잘함·보통·노력요함)' : '평가: ' + LV_NAME[b.choices];
   return n + (b.choices && CHOICE_NAME[b.choices] ? ' · ' + CHOICE_NAME[b.choices] : '')
     + (b.key ? (b.kw ? ' · 키워드 ' + b.key + (b.kwNeed ? ` (${b.kwNeed}개 이상)` : ' (모두)') : ' · 정답 ' + b.key) : '');
@@ -318,7 +473,9 @@ function boxLabel(n, b){
 // 띄어쓰기·①②·'번'·끝의 마침표는 무시하고 비교해요. 정답이 여러 개면 / 로 나눠요.
 function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/[○◯]/g, 'o').replace(/[✕×✗]/g, 'x').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
 function gradeBox(b, ans){
-  if(!b || !b.key || isLv(b)) return null;
+  if(!b || isLv(b) || isDraw(b)) return null;
+  if(isLine(b)) return gradeLine(b, ans);
+  if(!b.key) return null;
   const a = normAns(ans); if(!a) return false;
   if(b.kw){
     // 키워드 채점: 쉼표로 나눈 키워드 중 몇 개가 들어 있는지 (비슷한 말은 / 로)
@@ -329,12 +486,20 @@ function gradeBox(b, ans){
   }
   return String(b.key).split('/').some(k => normAns(k) === a);
 }
-function gradeSub(sheet, answers){ let total = 0, ok = 0; answerBoxes(sheet.boxes).forEach(b => { const g = gradeBox(b, (answers || {})[b.id]); if(g === null) return; total++; if(g) ok++; }); return { total, ok }; }
+function gradeSub(sheet, answers, marks){
+  let total = 0, ok = 0, pending = 0;
+  answerBoxes(sheet.boxes).forEach(b => {
+    const g = gradeEff(b, (answers || {})[b.id], marks);
+    if(g === null){ if(isDraw(b)) pending++; return; }
+    total++; if(g) ok++;
+  });
+  return { total, ok, pending };
+}
 function keyStatsHtml(sheet, subs){
   const done = Object.values(subs || {}).filter(s => s.submitted);
-  const ks = answerBoxes(sheet.boxes).map((b, i) => ({ b, n: i + 1 })).filter(x => x.b.key);
+  const ks = answerBoxes(sheet.boxes).map((b, i) => ({ b, n: i + 1 })).filter(x => hasGrade(x.b));
   if(!ks.length || !done.length) return '';
-  return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);"><div class="muted" style="font-weight:700;margin-bottom:6px;">📊 문항별 정답 (맞힌 학생 / 제출한 학생)</div><div class="row" style="gap:6px;">${ks.map(({ b, n }) => { const ok = done.filter(s => gradeBox(b, (s.answers || {})[b.id])).length, r = ok / done.length; return `<span class="badge ${r >= .8 ? 'ok' : r >= .5 ? 'wait' : 'red'}">${n}번 ${ok}/${done.length}</span>`; }).join('')}</div></div>`;
+  return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);"><div class="muted" style="font-weight:700;margin-bottom:6px;">📊 문항별 정답 (맞힌 학생 / 제출한 학생)</div><div class="row" style="gap:6px;">${ks.map(({ b, n }) => { const ok = done.filter(s => gradeEff(b, (s.answers || {})[b.id], s.marks)).length, r = ok / done.length; return `<span class="badge ${r >= .8 ? 'ok' : r >= .5 ? 'wait' : 'red'}">${n}번 ${ok}/${done.length}</span>`; }).join('')}</div></div>`;
 }
 
 /* ---------------- 붙여넣기 막기 ---------------- */
@@ -368,14 +533,14 @@ function fitText(el, box, pageW){
   }
 }
 function buildSheet(container, sheet, pages, opts){
-  const { mode, answers = {}, notes = {}, onInput, onBoxClick, selectedId, grade, gradeAnswers, level } = opts;
+  const { mode, answers = {}, notes = {}, onInput, onBoxClick, selectedId, grade, gradeAnswers, level, marks } = opts;
   const boxes = orderedBoxes(sheet.boxes);
   const numOf = {}; boxes.filter(b => !isLv(b)).forEach((b,i) => numOf[b.id] = i + 1);
   container.innerHTML = '';
   container.classList.add('sheet');
   if(mode === 'review') container.classList.add('review');
   const fitters = [];
-  const gsum = grade ? gradeSub(sheet, gradeAnswers || answers) : null;
+  const gsum = grade ? gradeSub(sheet, gradeAnswers || answers, marks) : null;
   const lvl = gsum && gsum.total && isEval(sheet) ? (level || levelOf(sheet, gsum)) : null;
   pages.forEach((src, p) => {
     const page = document.createElement('div');
@@ -398,7 +563,18 @@ function buildSheet(container, sheet, pages, opts){
         } else if(lvl === b.choices){ el.insertAdjacentHTML('beforeend', PEN_V); page.appendChild(el); }
         return;
       }
-      if(mode === 'edit' && b.choices && CHOICES[b.choices]){
+      if(mode === 'edit' && isDrawing(b)){
+        el.classList.add('drawbox');
+        const pad = makeDrawPad(el, b, parseDrawing(answers[b.id]), d => {
+          const arr = isLine(b) ? d.l : d.s;
+          onInput && onInput(b.id, arr.length ? JSON.stringify(isLine(b) ? { l: d.l } : { s: d.s }) : '');
+        });
+        el.insertAdjacentHTML('beforeend', `<div class="padtools"><button type="button" data-u>↶ 되돌리기</button><button type="button" data-c>지우기</button></div>`);
+        el.querySelector('[data-u]').onclick = () => pad.undo();
+        const cb = el.querySelector('[data-c]');
+        cb.onclick = () => { if(cb.dataset.c !== '1'){ cb.dataset.c = '1'; cb.textContent = '정말 지울까요?'; setTimeout(() => { cb.dataset.c = ''; cb.textContent = '지우기'; }, 2500); return; } cb.dataset.c = ''; cb.textContent = '지우기'; pad.clear(); };
+        fitters.push(() => pad.size());
+      } else if(mode === 'edit' && b.choices && CHOICES[b.choices]){
         const se = document.createElement('select');
         se.className = 'pick';
         se.setAttribute('aria-label', `${numOf[b.id]}번 칸 (골라요)`);
@@ -417,6 +593,12 @@ function buildSheet(container, sheet, pages, opts){
         ta.addEventListener('input', () => { fitText(ta, fb, page.clientWidth); onInput && onInput(b.id, ta.value); });
         el.appendChild(ta);
         fitters.push(() => fitText(ta, fb, page.clientWidth));
+      } else if(isDrawing(b)){
+        el.classList.add('drawbox');
+        const v = parseDrawing(answers[b.id]);
+        if(mode === 'review' && !((v.l && v.l.length) || (v.s && v.s.length))) el.classList.add('empty-ans');
+        el.insertAdjacentHTML('beforeend', drawingSvg(b, v));
+        if(onBoxClick) el.addEventListener('click', () => onBoxClick(b.id));
       } else {
         const d = document.createElement('div');
         d.className = 'ans';
@@ -426,7 +608,7 @@ function buildSheet(container, sheet, pages, opts){
         fitters.push(() => fitText(d, fb, page.clientWidth));
         if(onBoxClick) el.addEventListener('click', () => onBoxClick(b.id));
       }
-      if(grade){ const g = gradeBox(b, (gradeAnswers || answers)[b.id]); if(g !== null){ el.classList.add(g ? 'right' : 'wrong'); el.insertAdjacentHTML('beforeend', g ? PEN_O : PEN_X); } }
+      if(grade){ const g = gradeEff(b, (gradeAnswers || answers)[b.id], marks); if(g !== null){ el.classList.add(g ? 'right' : 'wrong'); el.insertAdjacentHTML('beforeend', g ? PEN_O : PEN_X); } }
       if(notes[b.id]) el.insertAdjacentHTML('beforeend', `<div class="num">${numOf[b.id]}</div>`);
       page.appendChild(el);
     });
@@ -535,7 +717,7 @@ async function renderDo(){
       <div class="muted" style="margin-bottom:10px;">${esc(state.student.number)}번 ${esc(state.student.name)}</div>
       ${sheet.desc ? `<div class="notice" style="color:var(--text);border-style:solid;white-space:pre-wrap;">📋 ${esc(sheet.desc)}</div>` : ''}
       ${status}
-      ${!locked ? `<div class="muted">파란 점선 칸을 누르면 글을 쓸 수 있어요. 글이 길면 글씨가 저절로 작아져요. <b>노란 칸</b>은 눌러서 답을 골라요.</div>` : ''}
+      ${!locked ? `<div class="muted">파란 점선 칸을 누르면 글을 쓸 수 있어요. 글이 길면 글씨가 저절로 작아져요. <b>노란 칸</b>은 눌러서 답을 골라요. <b style="color:#7c3aed;">보라 칸</b>은 손가락으로 그려요 (선분 칸은 점에서 점으로 끌면 곧은 선이 돼요).</div>` : ''}
     </div>
     ${Object.keys(notes).length ? `<div class="card pending-card"><h2 style="font-size:16px;">✏️ 선생님 첨삭 (${Object.keys(notes).length}개)</h2><div class="muted" style="margin-bottom:8px;">첨삭을 누르면 그 칸으로 가요. 빨간 칸을 누르면 칸 바로 아래에도 첨삭이 보여요.</div><div class="student-notes">${notesListHtml(sheet, notes)}</div>${sub.comment ? `<div class="overall" style="margin-top:8px;">${esc(sub.comment)}</div>` : ''}</div>`
       : (sub && sub.comment && (sub.teacherSent || sub.teacherDone) ? `<div class="card"><h2 style="font-size:16px;">👩‍🏫 선생님 한마디</h2><div class="overall">${esc(sub.comment)}</div></div>` : '')}
@@ -553,7 +735,7 @@ async function renderDo(){
   const sb = document.getElementById('sheetBox');
   const { numOf } = buildSheet(sb, sheet, pages, {
     mode: locked ? 'view' : 'edit', answers: working, notes,
-    grade: !!(sheet.showGrade && sub && sub.submitted && sub.answers), gradeAnswers: sub ? sub.answers : null, level: sub ? sub.level : null,
+    grade: !!(sheet.showGrade && sub && sub.submitted && sub.answers), gradeAnswers: sub ? sub.answers : null, level: sub ? sub.level : null, marks: sub ? sub.marks : null,
     onInput: (id, v) => { working[id] = v; scheduleAutosave(); }
   });
   // 첨삭 받은 칸을 누르면 칸 바로 아래에 첨삭 말풍선
@@ -789,18 +971,27 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
       <button class="btn small danger" id="delBtn" disabled>선택한 칸 지우기</button>
-      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lvrow">🏅 평가 결과 칸 (4칸 한 번에)</option><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
+      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option><option value="line">📐 선분 그리기 (모눈)</option><option value="draw">🖍️ 자유 그리기</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lvrow">🏅 평가 결과 칸 (4칸 한 번에)</option><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
       <button class="btn small secondary" id="choiceAll" disabled>모든 칸에 같게</button>
       <select id="kwSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✅ 정답과 같으면</option><option value="kw">🔑 키워드가 들어가면</option></select>
       <input type="text" id="keyInput" placeholder="고른 칸의 정답 (선택)" disabled style="width:190px;padding:7px 10px;font-size:14px;">
       <input type="number" id="kwNeed" min="1" placeholder="모두" title="키워드가 몇 개 이상 들어가면 맞음" style="width:70px;padding:7px 6px;font-size:14px;display:none;"><span id="kwNeedTxt" class="muted" style="display:none;">개 이상</span>
       <span style="flex:1;"></span>
       <button class="btn small" id="saveBtn">저장하기</button>
+      <div id="lineTools" style="display:none;width:100%;gap:8px;align-items:center;flex-wrap:wrap;border-top:1px dashed var(--border);padding-top:8px;font-size:14px;">
+        <b style="color:#7c3aed;">📐 선분 칸</b>
+        모눈 <input type="number" id="gxIn" min="1" max="80" style="width:62px;padding:6px;"> × <input type="number" id="gyIn" min="1" max="80" style="width:62px;padding:6px;"> 칸
+        <button class="btn small secondary" id="gridAuto">🔍 모눈 자동 맞추기</button>
+        <select id="lineModeSel" style="width:auto;padding:6px 8px;font-size:13px;"><option value="">선분이 똑같으면 정답 (도형 그리기)</option><option value="axis">같은 직선이면 정답 (대칭축 등)</option></select>
+        <button class="btn small" id="ansDraw" style="background:#16a34a;">✏️ 정답 선 긋기</button>
+        <button class="btn small secondary" id="ansUndo" style="display:none;">↶ 되돌리기</button>
+        <button class="btn small secondary" id="ansClear" style="display:none;">모두 지우기</button>
+      </div>
     </div>
     <div id="edSheet" class="sheet editor"></div>
   `;
@@ -812,22 +1003,46 @@ async function renderTEdit(){
     page.innerHTML = `<img alt="" src="${src}"><div class="page-no">${p+1} / ${pages.length}</div>`;
     ed.appendChild(page);
   });
+  let ansId = null, ansPad = null;   // 정답 선 긋는 중인 칸
   function draw(){
+    if(ansId && ansId !== sel) ansId = null;
+    ansPad = null;
     const ord = orderedBoxes(boxes); const num = {}; ord.filter(b => !isLv(b)).forEach((b,i) => num[b.id] = i+1);
     ed.querySelectorAll('.ebox').forEach(e => e.remove());
     ord.forEach(b => {
       const page = ed.children[b.p]; if(!page) return;
       const el = document.createElement('div'); el.className = 'ebox' + (b.id === sel ? ' sel' : '') + (isLv(b) ? ' lvbox' : ''); el.dataset.id = b.id;
       el.style.cssText = `left:${b.x*100}%;top:${b.y*100}%;width:${b.w*100}%;height:${b.h*100}%;`;
+      if(isDrawing(b)) el.classList.add('drawe');
       el.innerHTML = `<span class="lbl">${esc(boxLabel(num[b.id], b))}</span><span class="rz"></span>${b.choices === 'lvrow' ? '<i class="qline" style="left:25%"></i><i class="qline" style="left:50%"></i><i class="qline" style="left:75%"></i>' : ''}`;
+      if(isLine(b)){
+        el.insertAdjacentHTML('afterbegin', gridSvg(b));
+        if(ansId === b.id){
+          el.classList.add('ansmode');
+          const bid = b.id;
+          ansPad = makeDrawPad(el, b, { l: b.lines || [] }, d => {
+            if(d.l.length) boxes[bid].lines = d.l.map(s => s.slice()); else delete boxes[bid].lines;
+            dirty = true; const lb = el.querySelector('.lbl'); if(lb) lb.textContent = boxLabel(num[bid], boxes[bid]);
+          }, '#16a34a');
+        } else el.insertAdjacentHTML('beforeend', drawingSvg(b, { l: b.lines || [] }, '#16a34a'));
+      }
       page.appendChild(el);
     });
+    if(ansPad) requestAnimationFrame(() => ansPad && ansPad.size());
     document.getElementById('cnt').textContent = `칸 ${ord.length}개`;
     document.getElementById('delBtn').disabled = !sel;
     const ki = document.getElementById('keyInput'); ki.disabled = !sel;
     if(document.activeElement !== ki) ki.value = sel && boxes[sel] ? (boxes[sel].key || '') : '';
     const cs = document.getElementById('choiceSel'); cs.disabled = !sel; cs.value = sel && boxes[sel] ? (boxes[sel].choices || '') : '';
-    const sb0 = sel && boxes[sel], lvSel = isLv(sb0), kwOn = !!(sb0 && sb0.kw && !lvSel);
+    const sb0 = sel && boxes[sel], lvSel = isLv(sb0) || isDrawing(sb0), kwOn = !!(sb0 && sb0.kw && !lvSel);
+    const lt = document.getElementById('lineTools'); lt.style.display = isLine(sb0) ? 'flex' : 'none';
+    if(isLine(sb0)){
+      document.getElementById('gxIn').value = sb0.gx || 10; document.getElementById('gyIn').value = sb0.gy || 10;
+      document.getElementById('lineModeSel').value = sb0.lineMode || '';
+      const on = ansId === sel, ab = document.getElementById('ansDraw');
+      ab.textContent = on ? '✅ 다 그었어요' : '✏️ 정답 선 긋기';
+      document.getElementById('ansUndo').style.display = document.getElementById('ansClear').style.display = on ? '' : 'none';
+    }
     const ks = document.getElementById('kwSel'); ks.disabled = !sel || lvSel; ks.value = kwOn ? 'kw' : '';
     ki.disabled = !sel || lvSel;
     ki.placeholder = kwOn ? '키워드 (쉼표로) 예: 물, 증발/날아, 구름' : '고른 칸의 정답 (선택)'; ki.style.width = kwOn ? '280px' : '190px';
@@ -839,6 +1054,7 @@ async function renderTEdit(){
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   ed.addEventListener('pointerdown', e => {
     const page = e.target.closest('.page'); if(!page) return;
+    if(ansId){ ansId = null; }
     e.preventDefault();
     const r = page.getBoundingClientRect(), p = Number(page.dataset.p);
     const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
@@ -904,8 +1120,26 @@ async function renderTEdit(){
   document.getElementById('choiceSel').onchange = e => {
     if(!sel || !boxes[sel]) return;
     if(e.target.value) boxes[sel].choices = e.target.value; else delete boxes[sel].choices;
+    if(e.target.value === 'line'){ delete boxes[sel].key; delete boxes[sel].kw; if(!fitGrid(sel, true)){ boxes[sel].gx = boxes[sel].gx || 10; boxes[sel].gy = boxes[sel].gy || 10; } }
+    if(e.target.value === 'draw'){ delete boxes[sel].key; delete boxes[sel].kw; }
     dirty = true; draw();
   };
+  // 📐 선분 칸 도구
+  function fitGrid(id, quiet){
+    const b = boxes[id]; const img = ed.children[b.p] && ed.children[b.p].querySelector('img');
+    const r = img ? detectGrid(img, b) : null;
+    if(!r){ if(!quiet) showMsg('모눈을 찾지 못했어요. 모눈보다 조금 크게 네모를 그리거나, 가로·세로 칸 수를 직접 넣어 주세요.'); return false; }
+    Object.assign(b, r); dirty = true; showMsg(`모눈 ${r.gx}×${r.gy}칸에 맞췄어요. 보라 줄이 모눈과 겹치는지 확인해 주세요.`); return true;
+  }
+  document.getElementById('gridAuto').onclick = () => { if(sel && isLine(boxes[sel]) && fitGrid(sel)) draw(); };
+  ['gxIn', 'gyIn'].forEach((k, i) => document.getElementById(k).addEventListener('change', e => {
+    if(!sel || !isLine(boxes[sel])) return; const v = Math.max(1, Math.min(80, parseInt(e.target.value, 10) || 0)); if(!v) return;
+    boxes[sel][i ? 'gy' : 'gx'] = v; dirty = true; draw();
+  }));
+  document.getElementById('lineModeSel').onchange = e => { if(!sel || !isLine(boxes[sel])) return; if(e.target.value) boxes[sel].lineMode = e.target.value; else delete boxes[sel].lineMode; dirty = true; draw(); };
+  document.getElementById('ansDraw').onclick = () => { if(!sel || !isLine(boxes[sel])) return; ansId = ansId === sel ? null : sel; draw(); if(ansId) showMsg('보라 칸 안에서 점에서 점으로 끌어 정답 선을 그어 주세요.'); };
+  document.getElementById('ansUndo').onclick = () => ansPad && ansPad.undo();
+  document.getElementById('ansClear').onclick = () => ansPad && ansPad.clear();
   document.getElementById('choiceAll').onclick = () => {
     if(!sel || !boxes[sel]) return;
     const c = boxes[sel].choices;
@@ -942,9 +1176,9 @@ async function renderTSheet(){
         <button class="btn small secondary" id="editBtn">✏️ 빈칸 고치기</button>
         <button class="btn small secondary" id="printBtn">🖨️ 인쇄하기</button>
         <select id="kindSel" title="종류" style="width:auto;padding:6px 8px;font-size:13px;"><option value="">📄 학습지</option><option value="eval" ${isEval(sheet) ? 'selected' : ''}>🏅 수행평가지</option></select>
-        ${Object.values(sheet.boxes || {}).some(b => b.key) ? `<label class="checkbox-row" style="margin:0 0 0 6px;cursor:pointer;font-weight:600;"><input type="checkbox" id="showGradeBox" ${sheet.showGrade ? 'checked' : ''}> 학생에게도 채점 보여주기 <span class="muted" style="font-weight:400;">(제출한 뒤에 보여요)</span></label>` : ''}
+        ${Object.values(sheet.boxes || {}).some(hasGrade) ? `<label class="checkbox-row" style="margin:0 0 0 6px;cursor:pointer;font-weight:600;"><input type="checkbox" id="showGradeBox" ${sheet.showGrade ? 'checked' : ''}> 학생에게도 채점 보여주기 <span class="muted" style="font-weight:400;">(제출한 뒤에 보여요)</span></label>` : ''}
       </div>
-      ${isEval(sheet) && Object.values(sheet.boxes || {}).some(b => b.key) ? (() => { const t = lvRules(sheet); return `<details style="margin-top:8px;"><summary class="muted" style="cursor:pointer;font-weight:700;">🏅 단계 기준 (맞힌 비율) · 매우잘함 ${t.lv4}% · 잘함 ${t.lv3}% · 보통 ${t.lv2}% 이상</summary>
+      ${isEval(sheet) && Object.values(sheet.boxes || {}).some(hasGrade) ? (() => { const t = lvRules(sheet); return `<details style="margin-top:8px;"><summary class="muted" style="cursor:pointer;font-weight:700;">🏅 단계 기준 (맞힌 비율) · 매우잘함 ${t.lv4}% · 잘함 ${t.lv3}% · 보통 ${t.lv2}% 이상</summary>
         <div class="row" style="gap:6px;margin-top:8px;font-size:14px;">
           매우잘함 <input type="number" id="lvA" value="${t.lv4}" min="0" max="100" style="width:68px;padding:6px;">% 이상 ·
           잘함 <input type="number" id="lvB" value="${t.lv3}" min="0" max="100" style="width:68px;padding:6px;">% 이상 ·
@@ -1006,11 +1240,11 @@ async function renderTSheet(){
     let last = -1;
     box.innerHTML = sub.length ? sub.map(([id, s]) => {
       const rk = rank(s); const head = rk !== last ? `<div class="group-head" style="color:${colors[rk]};">${labels[rk]} (${sub.filter(([,x]) => rank(x) === rk).length})</div>` : ''; last = rk;
-      const gs = gradeSub(sheet, s.answers);
+      const gs = gradeSub(sheet, s.answers, s.marks);
       const total = answerBoxes(sheet.boxes).length, filled = Object.values(s.answers || {}).filter(v => (v||'').trim()).length;
       return `${head}<div class="item" data-id="${id}">
         <div><b>${esc(s.number)}번 ${esc(s.name)}</b> ${s.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''} ${s.prevNotes && !s.teacherSent && !s.teacherDone ? '<span class="badge sent">고쳐서 다시 냄</span>' : ''} ${s.draft ? '<span class="badge gray">고치는 중</span>' : ''}
-        <div class="muted">${filled}/${total}칸 채움${gs.total ? ` · <b style="color:${gs.ok === gs.total ? 'var(--good)' : 'var(--red)'};">정답 ${gs.ok}/${gs.total}</b>${isEval(sheet) ? ` · ${LV_NAME[s.level || levelOf(sheet, gs)]}${s.level ? ' (직접)' : ''}` : ''}` : ''}</div></div>
+        <div class="muted">${filled}/${total}칸 채움${gs.total ? ` · <b style="color:${gs.ok === gs.total ? 'var(--good)' : 'var(--red)'};">정답 ${gs.ok}/${gs.total}</b>${gs.pending ? ' · ✏️ 그리기 채점 전' : ''}${isEval(sheet) ? ` · ${LV_NAME[s.level || levelOf(sheet, gs)]}${s.level ? ' (직접)' : ''}` : ''}` : ''}</div></div>
         <div class="row" style="gap:6px;flex-wrap:nowrap;"><span style="color:var(--primary);font-size:14px;">확인하기 ›</span><button class="del-x" data-del="${id}" title="삭제">×</button></div></div>`;
     }).join('') : `<div class="empty">아직 제출한 학생이 없어요.</div>`;
     box.querySelectorAll('.item').forEach(el => el.onclick = e => { if(e.target.closest('button')) return; openReview(el.dataset.id); });
@@ -1037,7 +1271,7 @@ async function renderTReview(){
   const notes = { ...(sub.teacherSent || sub.teacherDone ? (sub.notes || {}) : (sub.notes || {})) };
   let sel = null;
   const boxesOrd = orderedBoxes(sheet.boxes);
-  const gr = gradeSub(sheet, sub.answers);
+  const gr = gradeSub(sheet, sub.answers, sub.marks);
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 제출 현황으로</button>
     <div class="card">
@@ -1049,6 +1283,7 @@ async function renderTReview(){
         ${sub.teacherGood ? '<span class="badge star">⭐ 잘했어요</span>' : ''}
         ${sub.draft ? '<span class="badge gray">학생이 고치는 중 (임시저장)</span>' : ''}
         ${gr.total ? `<span class="badge ${gr.ok === gr.total ? 'ok' : 'red'}">자동 채점 ${gr.ok}/${gr.total}${isEval(sheet) ? ' · ' + LV_NAME[sub.level || levelOf(sheet, gr)] : ''}</span>` : ''}
+        ${gr.pending ? `<span class="badge wait">🖍️ 그리기 ${gr.pending}칸 채점해 주세요</span>` : ''}
         ${gr.total > gr.ok ? '<button class="btn small danger" id="wrongBtn" style="margin-left:auto;">✕ 칸에 모두 첨삭 넣기</button>' : ''}
       </div>
       <div class="notice" style="margin:10px 0 0;">고칠 칸을 누르면 칸 바로 아래에 첨삭 창이 떠요. 첨삭을 쓴 칸은 학생 화면에 <b style="color:var(--red);">빨간 칸</b>과 번호로 보여요. 빨갛게 칠해진 칸은 학생이 비워 둔 칸이에요. 정답을 넣어 둔 칸은 <b style="color:var(--good);">○</b> 맞음, <b style="color:var(--red);">✕</b> 틀림으로 자동 채점돼요.</div>
@@ -1074,7 +1309,7 @@ async function renderTReview(){
   document.getElementById('nextBtn').onclick = () => nextId && go(nextId);
   const rv = document.getElementById('rvSheet');
   const pick = id => { sel = id; refresh(); drawPanel(); };
-  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, grade: true, level: sub.level, onBoxClick: id => { if(id !== sel) pick(id); } });
+  const { numOf } = buildSheet(rv, sheet, pages, { mode:'review', answers: sub.answers || {}, notes, grade: true, level: sub.level, marks: sub.marks, onBoxClick: id => { if(id !== sel) pick(id); } });
   document.querySelectorAll('[data-lv]').forEach(b => b.onclick = async () => {
     const auto = levelOf(sheet, gr), v = b.dataset.lv === 'auto' || b.dataset.lv === auto ? null : b.dataset.lv;
     await R(`subs/${sid}/${subId}`).update({ level: v });
@@ -1101,12 +1336,25 @@ async function renderTReview(){
     const panel = document.createElement('div'); panel.className = 'pop';
     panel.innerHTML = `
       <div class="row" style="margin-bottom:6px;"><b class="grow">${n}번 칸 첨삭</b><button class="btn small secondary" id="npClose">닫기</button></div>
-      <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${esc((sub.answers || {})[sel] || '(비어 있음)')}</span>${(sheet.boxes[sel] || {}).key ? ` · ${sheet.boxes[sel].kw ? '키워드' : '정답'}: <b style="color:var(--good);">${esc(sheet.boxes[sel].key)}</b>${sheet.boxes[sel].kw ? (sheet.boxes[sel].kwNeed ? ` (${sheet.boxes[sel].kwNeed}개 이상)` : ' (모두)') : ''}` : ''}</div>
+      <div class="muted" style="margin-bottom:6px;">학생 답: <span style="color:var(--text);font-family:var(--ans-font);">${isDrawing(sheet.boxes[sel]) ? ((sub.answers || {})[sel] ? '(위 칸에 그린 그림)' : '(비어 있음)') : esc((sub.answers || {})[sel] || '(비어 있음)')}</span>${(sheet.boxes[sel] || {}).key ? ` · ${sheet.boxes[sel].kw ? '키워드' : '정답'}: <b style="color:var(--good);">${esc(sheet.boxes[sel].key)}</b>${sheet.boxes[sel].kw ? (sheet.boxes[sel].kwNeed ? ` (${sheet.boxes[sel].kwNeed}개 이상)` : ' (모두)') : ''}` : ''}</div>
       <textarea id="npText" rows="2" placeholder="이 칸에 대한 첨삭을 써 주세요">${esc(notes[sel] || '')}</textarea>
       <div class="quick">${['다시 생각해 볼까요?','맞춤법을 확인해요.','조금 더 자세히 써요.','교과서를 다시 찾아봐요.','빈칸을 채워요.'].map(q => `<button type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      ${(() => { const b0 = sheet.boxes[sel] || {}, m = (sub.marks || {})[sel], auto = gradeBox(b0, (sub.answers || {})[sel]);
+        if(!hasGrade(b0)) return '';
+        return `<div class="mkrow"><b style="font-size:13px;">채점</b>
+          <button type="button" class="btn small ${m === 'o' ? '' : 'secondary'}" data-mk="o">○ 맞음</button>
+          <button type="button" class="btn small ${m === 'x' ? 'danger' : 'secondary'}" data-mk="x">/ 틀림</button>
+          ${m ? `<button type="button" class="btn small secondary" data-mk="">자동으로</button>` : ''}
+          <span class="muted">${m ? '선생님이 직접 채점함' : auto === null ? '아직 채점 전이에요' : '자동 채점: ' + (auto ? '맞음' : '틀림')}</span></div>`; })()}
       <div class="row" style="margin-top:8px;"><button class="btn small" id="npSave">첨삭 넣기</button>${notes[sel] ? '<button class="btn small danger" id="npDel">첨삭 지우기</button>' : ''}</div>
 `;
     placePop(rv, boxEl, panel, true);
+    panel.querySelectorAll('[data-mk]').forEach(btn => btn.onclick = async () => {
+      const v = btn.dataset.mk || null, id = sel, y = window.scrollY;
+      await R(`subs/${sid}/${subId}/marks/${id}`).set(v);
+      showMsg(v === 'o' ? '맞음으로 채점했어요.' : v === 'x' ? '틀림으로 채점했어요.' : '자동 채점으로 되돌렸어요.');
+      go(subId); restoreScroll(y);
+    });
     const ta = document.getElementById('npText'); ta.focus({ preventScroll: true });
     panel.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { ta.value = ta.value ? ta.value + ' ' + b.dataset.q : b.dataset.q; ta.focus(); });
     document.getElementById('npClose').onclick = () => { sel = null; refresh(); drawPanel(); };
@@ -1118,7 +1366,7 @@ async function renderTReview(){
   const wb = document.getElementById('wrongBtn');
   if(wb) wb.onclick = () => {
     let n = 0;
-    boxesOrd.forEach(b => { if(gradeBox(b, (sub.answers || {})[b.id]) === false && !notes[b.id]){ notes[b.id] = '다시 풀어 볼까요?'; n++; } });
+    boxesOrd.forEach(b => { if(gradeEff(b, (sub.answers || {})[b.id], sub.marks) === false && !notes[b.id]){ notes[b.id] = '다시 풀어 볼까요?'; n++; } });
     sel = null; refresh(); drawPanel();
     showMsg(n ? `틀린 칸 ${n}개에 첨삭을 넣었어요. 📤 첨삭 보내기를 누르면 학생에게 가요.` : '틀린 칸에는 이미 첨삭이 있어요.');
   };
@@ -1170,7 +1418,7 @@ async function renderTPrint(){
     chosen.forEach((s, si) => {
       const notes = withNotes ? (s.notes || {}) : {};
       const holder = document.createElement('div');
-      buildSheet(holder, sheet, pages, { mode:'print', answers: s.answers || {}, notes, grade: withNotes, level: s.level });
+      buildSheet(holder, sheet, pages, { mode:'print', answers: s.answers || {}, notes, grade: withNotes, level: s.level, marks: s.marks });
       const pageEls = [...holder.querySelectorAll('.page')];
       const noteHtml = withNotes ? notesListHtml(sheet, notes) + (s.comment ? `<div class="overall" style="margin-top:6px;">${esc(s.comment)}</div>` : '') : '';
       let count = 0;
