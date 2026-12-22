@@ -471,7 +471,9 @@ function boxLabel(n, b){
 
 /* ---------------- 자동 채점 ---------------- */
 // 띄어쓰기·①②·'번'·끝의 마침표는 무시하고 비교해요. 정답이 여러 개면 / 로 나눠요.
-function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/[○◯]/g, 'o').replace(/[✕×✗]/g, 'x').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
+function normAns(s){ return String(s || '').replace(/[\u2460-\u2473]/g, c => String(c.charCodeAt(0) - 0x2460 + 1)).replace(/\s+/g, '').replace(/[○◯]/g, 'o').replace(/[✕×✗*·]/g, 'x').replace(/[\/÷]/g, '÷').replace(/번$/, '').replace(/[.。]$/, '').toLowerCase(); }
+// 정답 칸의 / 는 '또는'이지만, 숫자·괄호 사이에 붙은 / 는 나누기로 봐요 (예: 25/5, (4+7)/2)
+const divKey = k => String(k || '').replace(/([\d)\]])\/(?=[\d(\[])/g, '$1÷');
 function gradeBox(b, ans){
   if(!b || isLv(b) || isDraw(b)) return null;
   if(isLine(b)) return gradeLine(b, ans);
@@ -479,12 +481,12 @@ function gradeBox(b, ans){
   const a = normAns(ans); if(!a) return false;
   if(b.kw){
     // 키워드 채점: 쉼표로 나눈 키워드 중 몇 개가 들어 있는지 (비슷한 말은 / 로)
-    const groups = String(b.key).split(/[,，]/).map(s => s.trim()).filter(Boolean);
+    const groups = divKey(b.key).split(/[,，]/).map(s => s.trim()).filter(Boolean);
     const hit = groups.filter(g => g.split('/').some(w => { const n = normAns(w); return n && a.includes(n); })).length;
     const need = b.kwNeed ? Math.min(b.kwNeed, groups.length) : groups.length;
     return hit >= need;
   }
-  return String(b.key).split('/').some(k => normAns(k) === a);
+  return divKey(b.key).split('/').some(k => normAns(k) === a);
 }
 function gradeSub(sheet, answers, marks){
   let total = 0, ok = 0, pending = 0;
@@ -971,7 +973,7 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>/</b> 로 나눠 주세요. 예: 사과/apple · 띄어쓰기와 ①, '번'은 무시해요.<br>✖️➗ 곱셈·나눗셈은 ×, ÷로 적어 두면 학생이 x, *, / 로 써도 똑같이 맞다고 봐요. 식이 들어간 정답을 여러 개 넣을 땐 <b>앞뒤를 띄운 /</b> 로 나눠요. 예: 25÷5=5 / (4+7+5+3+6)÷5=5<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 쉼표로 넣어요. 예: <b>물, 증발/날아, 구름</b> → 비슷한 말은 / 로 묶고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
