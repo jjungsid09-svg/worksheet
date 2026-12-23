@@ -186,6 +186,19 @@
   .roster-draft{background:#f1f3f8;border-color:#dde1ea;} .roster-draft .roster-mark{color:#7a8194;}
   .roster-done{background:#e4f7ec;border-color:#cdebd8;} .roster-done .roster-mark{color:#2fa86b;}
   .roster-absent{background:#2b2f3a;border-color:#2b2f3a;} .roster-absent .roster-num{color:#c7cad4;}
+  /* 수행평가: 칸마다 단계가 한눈에 */
+  .roster-grid.eval{grid-template-columns:repeat(auto-fill, minmax(72px,1fr));}
+  .roster-grid.eval .roster-cell{aspect-ratio:auto;min-height:58px;padding:4px 2px;gap:2px;}
+  .roster-grid.eval .roster-num{font-size:12px;font-weight:700;}
+  .roster-num .rs{font-weight:800;margin-left:3px;}
+  .roster-lv{font-size:14px;font-weight:800;white-space:nowrap;line-height:1.2;}
+  .roster-cell.lv-lv4{background:#e4f7ec;border-color:#9fd9b6;} .lv-lv4 .roster-lv{color:#1f8a52;}
+  .roster-cell.lv-lv3{background:#e6edff;border-color:#b3c5f7;} .lv-lv3 .roster-lv{color:#3a5fd9;}
+  .roster-cell.lv-lv2{background:#fff6dc;border-color:#f0d58a;} .lv-lv2 .roster-lv{color:#a86b00;}
+  .roster-cell.lv-lv1{background:#fdeaea;border-color:#f3b9b9;} .lv-lv1 .roster-lv{color:#c0392b;}
+  .roster-cell.lv-wait{background:#fff2e0;border-color:#f3d9b0;} .lv-wait .roster-lv{color:#e08a2c;font-size:12px;}
+  .lvsum{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
+  .lvsum span{padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;border:1px solid var(--border);}
 
   /* 첨삭 패널 */
   .note-panel{position:sticky;bottom:10px;z-index:45;background:var(--card);border:2px solid #f0a500;border-radius:14px;padding:12px 14px;box-shadow:0 6px 22px rgba(30,40,80,.2);margin-top:12px;}
@@ -1339,18 +1352,30 @@ async function renderTSheet(){
   function drawSubs(subs){
     const absent = sheet.absent || {};
     const byNum = {}; Object.entries(subs).forEach(([id,s]) => { byNum[String(s.number).trim()] = { id, ...s }; });
-    document.getElementById('rosterBox').innerHTML = `
-      <div class="roster-grid">${roster.nums.map(n => {
-        const s = byNum[String(n)];
-        let cls = 'roster-empty', mark = '';
-        if(absent[n]){ cls='roster-absent'; }
-        else if(s && s.teacherDone){ cls='roster-done'; mark = s.teacherGood ? '★' : '○'; }
-        else if(s && s.teacherSent){ cls='roster-sent'; mark='↺'; }
-        else if(s && s.submitted){ cls='roster-sub'; mark='△'; }
-        else if(s){ cls='roster-draft'; mark='✎'; }
-        return `<div class="roster-cell ${cls}" data-num="${n}" data-sub="${s && s.submitted ? s.id : ''}"><div class="roster-num">${n}</div><div class="roster-mark">${mark}</div></div>`;
-      }).join('')}</div>
-      <div class="muted" style="margin-top:8px;">△ 확인할 것 · ↺ 첨삭 보냄 · ○ 완료 · ★ 잘했어요 · ✎ 쓰는 중 · 까만 칸 결석 — 칸을 누르면 그 학생 학습지가 열리고, 빈 칸을 누르면 결석 표시돼요.</div>${keyStatsHtml(sheet, subs)}`;
+    const ev = isEval(sheet) && answerBoxes(sheet.boxes).some(hasGrade), cnt = { lv4: 0, lv3: 0, lv2: 0, lv1: 0, wait: 0 };
+    // 수행평가: 제출한 학생 칸에 단계(매우잘함~노력요함)를 크게 보여 줘요
+    const lvCell = s => {
+      if(!ev || !s || !s.submitted) return null;
+      const gs = gradeSub(sheet, s.answers, s.marks), lv = s.level || (gs.pending ? null : levelOf(sheet, gs));
+      if(lv){ cnt[lv]++; return { cls: 'lv-' + lv, txt: LV_NAME[lv] }; }
+      cnt.wait++; return { cls: 'lv-wait', txt: gs.pending ? `✏️ 채점 ${gs.pending}칸` : '✏️ 채점 전' };
+    };
+    const cells = roster.nums.map(n => {
+      const s = byNum[String(n)];
+      let cls = 'roster-empty', mark = '';
+      if(absent[n]){ cls='roster-absent'; }
+      else if(s && s.teacherDone){ cls='roster-done'; mark = s.teacherGood ? '★' : '○'; }
+      else if(s && s.teacherSent){ cls='roster-sent'; mark='↺'; }
+      else if(s && s.submitted){ cls='roster-sub'; mark='△'; }
+      else if(s){ cls='roster-draft'; mark='✎'; }
+      const lc = !absent[n] && lvCell(s);
+      if(lc) return `<div class="roster-cell ${cls} ${lc.cls}" data-num="${n}" data-sub="${s.id}" title="${esc(s.name || '')}"><div class="roster-num">${n}<span class="rs">${mark}</span></div><div class="roster-lv">${lc.txt}</div></div>`;
+      return `<div class="roster-cell ${cls}" data-num="${n}" data-sub="${s && s.submitted ? s.id : ''}"><div class="roster-num">${n}</div><div class="roster-mark">${mark}</div></div>`;
+    }).join('');
+    const sumHtml = ev ? `<div class="lvsum">${['lv4', 'lv3', 'lv2', 'lv1'].map(k => `<span class="lv-${k} roster-cell" style="aspect-ratio:auto;display:inline-block;cursor:default;"><span class="roster-lv" style="font-size:13px;">${LV_NAME[k]} ${cnt[k]}명</span></span>`).join('')}${cnt.wait ? `<span class="lv-wait roster-cell" style="aspect-ratio:auto;display:inline-block;cursor:default;"><span class="roster-lv" style="font-size:13px;">✏️ 채점 전 ${cnt.wait}명</span></span>` : ''}</div>` : '';
+    document.getElementById('rosterBox').innerHTML = `${sumHtml}
+      <div class="roster-grid${ev ? ' eval' : ''}">${cells}</div>
+      <div class="muted" style="margin-top:8px;">${ev ? '칸 색과 글자가 평가 단계예요 (✏️ 채점 전 = 선생님이 채점할 칸이 남았어요). 번호 옆 ' : ''}△ 확인할 것 · ↺ 첨삭 보냄 · ○ 완료 · ★ 잘했어요 · ✎ 쓰는 중 · 까만 칸 결석 — 칸을 누르면 그 학생 학습지가 열리고, 빈 칸을 누르면 결석 표시돼요.</div>${keyStatsHtml(sheet, subs)}`;
     document.querySelectorAll('#rosterBox .roster-cell').forEach(c => c.onclick = () => {
       if(c.dataset.sub){ openReview(c.dataset.sub); return; }
       const n = c.dataset.num, now = !absent[n];
