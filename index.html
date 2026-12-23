@@ -150,6 +150,15 @@
   .kgrp input.kin{width:130px;padding:6px 8px;font-size:14px;margin:0;}
   .kbtn,.kx{border:none;background:none;cursor:pointer;font-family:inherit;font-size:12px;color:var(--primary);padding:2px 4px;white-space:nowrap;}
   .kx{color:var(--muted);font-size:15px;}
+  .aibox{position:absolute;border:2.5px dashed #7c3aed;background:rgba(124,58,237,.10);border-radius:4px;cursor:pointer;padding:0;font-family:inherit;}
+  .aibox:hover{background:rgba(124,58,237,.2);}
+  .aibox.has{border-style:solid;border-color:#16a34a;background:rgba(22,163,74,.10);}
+  .aibox span{position:absolute;left:-2px;top:-21px;background:#7c3aed;color:#fff;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px 6px 6px 0;white-space:nowrap;}
+  .aibox.has span{background:#16a34a;}
+  .aibox.off{border:1.5px dashed #b8bfcc;background:rgba(150,160,180,.06);cursor:default;}
+  .aibox.off span{background:#b8bfcc;}
+  .aimodal{position:fixed;inset:0;background:rgba(20,24,40,.45);z-index:150;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:24px 12px;}
+  .aimodal .card{width:100%;max-width:820px;margin:0;}
   .linkbtn{background:none;border:none;color:var(--primary);text-decoration:underline;cursor:pointer;font-family:inherit;font-size:13px;padding:0;}
   /* 문항별로 채점하기 */
   .qtabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;}
@@ -451,6 +460,8 @@ function detectGrid(img, b){
 const MK_VAL = { o: true, h: 0.5, x: false }, MK_TXT = { o: '○', h: '△', x: '/' };
 function gradeEff(b, ans, marks){ const m = marks && marks[b.id]; return m && MK_VAL[m] !== undefined ? MK_VAL[m] : gradeBox(b, ans); }
 // 정답 없이 선생님(또는 AI)이 채점하는 글 칸
+// 서술형(자유롭게 쓰기) 칸: 키워드·AI 채점은 이 칸만 써요
+const isEssay = b => !!b && !b.choices;
 const isManual = b => !!b && !isLv(b) && !isDrawing(b) && !b.key && (!!b.manual || !!b.rubric);
 const hasGrade = b => !!b && !isLv(b) && (!!b.key || isDraw(b) || isManual(b) || (isLine(b) && !!(b.lines && b.lines.length)));
 
@@ -502,7 +513,7 @@ function levelOf(sheet, gs){
   return r >= t.lv4 ? 'lv4' : r >= t.lv3 ? 'lv3' : r >= t.lv2 ? 'lv2' : 'lv1';
 }
 const CHOICES = { n5:['1','2','3','4','5'], n4:['1','2','3','4'], n3:['1','2','3'], ox:['O','X'] };
-const CHOICE_NAME = { n5:'고르기 1~5', n4:'고르기 1~4', n3:'고르기 1~3', ox:'고르기 O/X' };
+const CHOICE_NAME = { short:'단답형', n5:'고르기 1~5', n4:'고르기 1~4', n3:'고르기 1~3', ox:'고르기 O/X' };
 function boxLabel(n, b){
   if(isLine(b)) return `${n} · 📐 선분 그리기 (모눈 ${b.gx || 10}×${b.gy || 10}칸${b.lines && b.lines.length ? ` · 정답 선 ${b.lines.length}개` : ' · 정답 선을 그어 주세요'}${b.lineMode === 'axis' ? ' · 직선으로 채점' : ''})`;
   if(isDraw(b)) return `${n} · 🖍️ 자유 그리기 (선생님이 ○/ 채점)`;
@@ -522,7 +533,7 @@ function gradeBox(b, ans){
   if(isLine(b)) return gradeLine(b, ans);
   if(!b.key) return null;
   const a = normAns(ans); if(!a) return false;
-  if(b.kw){
+  if(b.kw && isEssay(b)){
     // 키워드 채점: 쉼표로 나눈 키워드 중 몇 개가 들어 있는지 (비슷한 말은 / 로)
     const groups = divKey(b.key).split(/[,，]/).map(s => s.trim()).filter(Boolean);
     const hit = groups.filter(g => g.split('/').some(w => { const n = normAns(w); return n && a.includes(n); })).length;
@@ -635,7 +646,8 @@ function buildSheet(container, sheet, pages, opts){
         ta.setAttribute('aria-label', `${numOf[b.id]}번 칸`);
         ta.spellcheck = false;
         guardNoPaste(ta);
-        ta.addEventListener('input', () => { fitText(ta, fb, page.clientWidth); onInput && onInput(b.id, ta.value); });
+        if(b.choices === 'short') ta.addEventListener('keydown', e => { if(e.key === 'Enter') e.preventDefault(); });
+        ta.addEventListener('input', () => { if(b.choices === 'short' && /\n/.test(ta.value)) ta.value = ta.value.replace(/\n+/g, ' '); fitText(ta, fb, page.clientWidth); onInput && onInput(b.id, ta.value); });
         el.appendChild(ta);
         fitters.push(() => fitText(ta, fb, page.clientWidth));
       } else if(isDrawing(b)){
@@ -1038,12 +1050,12 @@ async function renderTEdit(){
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 뒤로</button>
     <div class="card"><h2 style="margin-bottom:4px;">✏️ 빈칸 그리기 · ${esc(sheet.title)}</h2>
-      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>＋ 정답 추가</b>로 칸을 늘려 하나씩 넣어요 (그중 하나만 맞아도 정답). 띄어쓰기와 ①, '번'은 무시해요.<br>✖️➗ 곱셈·나눗셈은 ×, ÷로 적어 두면 학생이 x, *, / 로 써도 똑같이 맞다고 봐요.<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔑 문장으로 답하는 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 칸마다 하나씩 넣어요 (<b>＋ 키워드 추가</b>). 같은 뜻의 다른 말은 <b>＋비슷한 말</b>로 더하고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
+      <div class="notice" style="margin:8px 0 0;">학습지 위에서 <b>끌어서 네모</b>를 그리면 학생이 쓰는 칸이 돼요. 칸을 누르면 고를 수 있고, 끌어서 옮기거나 오른쪽 아래 동그라미로 크기를 바꿀 수 있어요. 번호는 위에서 아래 순서로 자동으로 붙어요.<br>✅ 칸을 고른 뒤 위의 <b>정답</b> 칸에 답을 넣으면 학생 답이 자동 채점돼요 (선택). 정답이 여러 개면 <b>＋ 정답 추가</b>로 칸을 늘려 하나씩 넣어요 (그중 하나만 맞아도 정답). 띄어쓰기와 ①, '번'은 무시해요.<br>✖️➗ 곱셈·나눗셈은 ×, ÷로 적어 두면 학생이 x, *, / 로 써도 똑같이 맞다고 봐요.<br>📐 모눈 위에 선을 긋는 문제는 모눈보다 조금 크게 네모를 그리고 <b>선분 그리기 (모눈)</b>로 바꿔요 → 모눈을 자동으로 찾아 칸에 딱 맞춰요. 그다음 <b>✏️ 정답 선 긋기</b>로 정답 선을 그어 두면 자동 채점돼요. 🖍️ <b>자유 그리기</b> 칸은 첨삭 화면에서 선생님이 ○/를 눌러 채점해요.<br>🔤 한두 낱말로 답하는 칸은 <b>단답형</b>으로 바꾸면 줄바꿈 없이 한 줄로 써요.<br>🔑 문장으로 답하는 <b>서술형</b> 칸은 <b>키워드가 들어가면</b>으로 바꾸고 키워드를 칸마다 하나씩 넣어요 (<b>＋ 키워드 추가</b>). 같은 뜻의 다른 말은 <b>＋비슷한 말</b>로 더하고, 몇 개 이상 들어가면 맞는지 정할 수 있어요 (비우면 모두).${isEval(sheet) ? '' : '<!--'}<br>🏅 수행평가지는 PDF에서 '매우 잘함·잘함·보통·노력 요함' 글자를 찾아 그 아래 빈칸에 <b style="color:#2fa86b;">초록 평가 칸</b>을 자동으로 넣어 둬요. 채점 결과에 맞는 칸에 빨간 ✓가 저절로 표시돼요. 못 찾았거나 위치가 어긋나면, 평가 결과 빈칸 4개 위에 네모를 하나 길게 그리고 <b>평가 결과 칸 (4칸 한 번에)</b>으로 바꿔 주세요.${isEval(sheet) ? '' : '-->'}<br>🔽 번호만 고르는 칸은 <b>고르기 1~5</b>(또는 1~4, 1~3, O/X)로 바꾸면 학생 화면에서 눌러서 고르는 칸이 돼요. <b>모든 칸에 같게</b>를 누르면 고른 칸의 종류를 모든 칸에 한 번에 적용해요.</div>
     </div>
     <div class="toolbar-float">
       <span id="cnt" class="muted" style="font-weight:700;"></span>
       <button class="btn small danger" id="delBtn" disabled>선택한 칸 지우기</button>
-      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 직접 쓰기</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option><option value="line">📐 선분 그리기 (모눈)</option><option value="draw">🖍️ 자유 그리기</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lvrow">🏅 평가 결과 칸 (4칸 한 번에)</option><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
+      <select id="choiceSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✏️ 서술형 (자유롭게 쓰기)</option><option value="short">🔤 단답형</option><option value="n5">🔽 고르기 1~5</option><option value="n4">🔽 고르기 1~4</option><option value="n3">🔽 고르기 1~3</option><option value="ox">🔽 고르기 O/X</option><option value="line">📐 선분 그리기 (모눈)</option><option value="draw">🖍️ 자유 그리기</option>${isEval(sheet) ? '' : '<!--'}<optgroup label="평가 칸 (✓ 표시)"><option value="lvrow">🏅 평가 결과 칸 (4칸 한 번에)</option><option value="lv4">🏅 평가: 매우잘함</option><option value="lv3">🏅 평가: 잘함</option><option value="lv2">🏅 평가: 보통</option><option value="lv1">🏅 평가: 노력요함</option></optgroup>${isEval(sheet) ? '' : '-->'}</select>
       <button class="btn small secondary" id="choiceAll" disabled>모든 칸에 같게</button>
       <select id="kwSel" disabled style="width:auto;padding:7px 8px;font-size:14px;"><option value="">✅ 정답과 같으면</option><option value="kw">🔑 키워드가 들어가면</option></select>
       <input type="hidden" id="keyInput">
@@ -1102,7 +1114,7 @@ async function renderTEdit(){
     const ki = document.getElementById('keyInput'); ki.disabled = !sel;
     if(document.activeElement !== ki) ki.value = sel && boxes[sel] ? (boxes[sel].key || '') : '';
     const cs = document.getElementById('choiceSel'); cs.disabled = !sel; cs.value = sel && boxes[sel] ? (boxes[sel].choices || '') : '';
-    const sb0 = sel && boxes[sel], lvSel = isLv(sb0) || isDrawing(sb0), kwOn = !!(sb0 && sb0.kw && !lvSel);
+    const sb0 = sel && boxes[sel], lvSel = isLv(sb0) || isDrawing(sb0), kwOn = !!(sb0 && sb0.kw && !lvSel && isEssay(sb0));
     const lt = document.getElementById('lineTools'); lt.style.display = isLine(sb0) ? 'flex' : 'none';
     if(isLine(sb0)){
       document.getElementById('gxIn').value = sb0.gx || 10; document.getElementById('gyIn').value = sb0.gy || 10;
@@ -1111,14 +1123,14 @@ async function renderTEdit(){
       ab.textContent = on ? '✅ 다 그었어요' : '✏️ 정답 선 긋기';
       document.getElementById('ansUndo').style.display = document.getElementById('ansClear').style.display = on ? '' : 'none';
     }
-    const ks = document.getElementById('kwSel'); ks.disabled = !sel || lvSel; ks.value = kwOn ? 'kw' : '';
+    const ks = document.getElementById('kwSel'); ks.disabled = !sel || lvSel || !isEssay(sb0); ks.value = kwOn ? 'kw' : ''; ks.style.display = sb0 && !isEssay(sb0) ? 'none' : '';
     ki.disabled = !sel || lvSel;
     ki.placeholder = kwOn ? '키워드 (쉼표로) 예: 물, 증발/날아, 구름' : '고른 칸의 정답 (선택)'; ki.style.width = kwOn ? '280px' : '190px';
     const kn = document.getElementById('kwNeed'); kn.style.display = document.getElementById('kwNeedTxt').style.display = kwOn ? '' : 'none';
     if(document.activeElement !== kn) kn.value = kwOn && sb0.kwNeed ? sb0.kwNeed : '';
     document.getElementById('choiceAll').disabled = !sel;
     const kbx = document.getElementById('keyBox');
-    if(!(kbx.contains(document.activeElement) && kd && kd.id === sel && sb0 && kd.kw === !!sb0.kw)) renderKeyBox();
+    if(!(kbx.contains(document.activeElement) && kd && kd.id === sel && sb0 && kd.kw === (!!sb0.kw && isEssay(sb0)))) renderKeyBox();
   }
   // 정답·키워드 칸: 하나씩 칸으로 넣어요 (저장할 때는 ' / ' 와 ', ' 로 묶어요)
   let kd = null;
@@ -1140,7 +1152,7 @@ async function renderTEdit(){
   function renderKeyBox(){
     const kb = document.getElementById('keyBox'), b = sel && boxes[sel];
     if(!b || isLv(b) || isDrawing(b)){ kb.style.display = 'none'; kb.innerHTML = ''; kd = null; return; }
-    const kw = !!b.kw;
+    const kw = !!b.kw && isEssay(b);
     if(!kd || kd.id !== sel || kd.kw !== kw) kd = { id: sel, kw, groups: keyParse(b) };
     kb.style.display = 'flex';
     const or = '<span class="muted" style="font-size:12px;">또는</span>';
@@ -1240,6 +1252,10 @@ async function renderTEdit(){
     if(e.target.value) boxes[sel].choices = e.target.value; else delete boxes[sel].choices;
     if(e.target.value === 'line'){ delete boxes[sel].key; delete boxes[sel].kw; if(!fitGrid(sel, true)){ boxes[sel].gx = boxes[sel].gx || 10; boxes[sel].gy = boxes[sel].gy || 10; } }
     if(e.target.value === 'draw'){ delete boxes[sel].key; delete boxes[sel].kw; }
+    // 서술형이 아니면 키워드·AI 기준은 안 써요 (키워드는 정답 칸으로 옮겨요)
+    if(e.target.value && boxes[sel].kw){ const w = keyParse(boxes[sel]).flat().map(t => t.trim()).filter(Boolean); delete boxes[sel].kw; delete boxes[sel].kwNeed; const k = keyCompose(w.map(t => [t]), false); if(k && !isDrawing(boxes[sel])) boxes[sel].key = k; else delete boxes[sel].key; }
+    if(e.target.value) delete boxes[sel].rubric;
+    kd = null;
     dirty = true; draw();
   };
   // 📐 선분 칸 도구
@@ -1293,6 +1309,7 @@ async function renderTSheet(){
         <button class="btn small secondary" id="editBtn">✏️ 빈칸 고치기</button>
         <button class="btn small secondary" id="printBtn">🖨️ 인쇄하기</button>
         <button class="btn small" id="byqBtn">📋 문항별로 채점하기</button>
+        <button class="btn small" id="aiGoBtn" style="background:#7c3aed;">🤖 AI 자동채점</button>
         <button class="btn small secondary" id="csvBtn">📥 결과 내려받기 (엑셀)</button>
         <select id="kindSel" title="종류" style="width:auto;padding:6px 8px;font-size:13px;"><option value="">📄 학습지</option><option value="eval" ${isEval(sheet) ? 'selected' : ''}>🏅 수행평가지</option></select>
         ${Object.values(sheet.boxes || {}).some(hasGrade) ? `<label class="checkbox-row" style="margin:0 0 0 6px;cursor:pointer;font-weight:600;"><input type="checkbox" id="showGradeBox" ${sheet.showGrade ? 'checked' : ''}> 학생에게도 채점 보여주기 <span class="muted" style="font-weight:400;">(제출한 뒤에 보여요)</span></label>` : ''}
@@ -1313,6 +1330,7 @@ async function renderTSheet(){
   document.getElementById('editBtn').onclick = () => { stopLive(); state.view='tEdit'; render(); };
   document.getElementById('printBtn').onclick = () => { stopLive(); state.view='tPrint'; render(); };
   document.getElementById('byqBtn').onclick = () => { stopLive(); state.view='tByQ'; render(); };
+  document.getElementById('aiGoBtn').onclick = () => { stopLive(); state.view='tAI'; render(); };
   document.getElementById('csvBtn').onclick = async () => {
     const subs = (await R(`subs/${sid}`).once('value')).val() || {};
     const qs = answerBoxes(sheet.boxes), ev = isEval(sheet);
@@ -1457,6 +1475,7 @@ async function aiGradeBatch({ b, pageImg, rubric, items, onState }){
   const out = [], send = [];
   items.forEach(it => { if(!String(it.a || '').trim()) out.push({ id: it.id, g: 'x', why: '빈칸이에요.' }); else send.push(it); });
   const img = String(pageImg || '').match(/^data:(image\/[\w+.-]+);base64,(.+)$/);
+  const crop = img ? await cropQuestion(pageImg, b) : null;   // 그 문제 부분만 잘라서 (빨간 네모 = 답 칸)
   const pct = v => Math.round(v * 100);
   const CH = 30;
   for(let k = 0; k < send.length; k += CH){
@@ -1464,7 +1483,8 @@ async function aiGradeBatch({ b, pageImg, rubric, items, onState }){
     onState && onState(`🤖 AI가 채점하는 중... (${Math.min(k + chunk.length, send.length)}/${send.length}명)`);
     const prompt = [
       '너는 초등학교 선생님의 채점 도우미야.',
-      img ? `첨부한 그림은 학습지 한 쪽이야. 채점할 칸은 그림에서 왼쪽 ${pct(b.x)}%, 위쪽 ${pct(b.y)}% 지점에 있는 칸(가로 ${pct(b.w)}%, 세로 ${pct(b.h)}%)이야. 그 칸 위나 옆에 있는 문제를 읽고 채점해.` : '',
+      crop ? '첫 번째 그림은 학습지에서 채점할 문제 부분을 잘라낸 것이고, 빨간 네모가 학생이 답을 쓴 칸이야. 빨간 네모 바로 위나 옆에 있는 문제를 읽고 채점해. 두 번째 그림은 학습지 한 쪽 전체야 (문제가 잘렸을 때만 참고해).'
+        : img ? `첨부한 그림은 학습지 한 쪽이야. 채점할 칸은 그림에서 왼쪽 ${pct(b.x)}%, 위쪽 ${pct(b.y)}% 지점에 있는 칸(가로 ${pct(b.w)}%, 세로 ${pct(b.h)}%)이야. 그 칸 위나 옆에 있는 문제를 읽고 채점해.` : '',
       `채점 기준: ${rubric || '(따로 없음)'}`,
       b.key ? (b.kw ? `꼭 들어가야 할 핵심 낱말: ${b.key}` : `모범 답: ${b.key}`) : '',
       '아래 학생 답을 하나씩 채점해. g 값: "o" = 기준을 충족함(맞음), "h" = 일부만 충족함(부분 정답), "x" = 충족하지 못함(틀림).',
@@ -1476,7 +1496,9 @@ async function aiGradeBatch({ b, pageImg, rubric, items, onState }){
       '학생 답:',
       JSON.stringify(chunk.map((it, j) => ({ i: j + 1, a: String(it.a).slice(0, 1500) })))
     ].filter(Boolean).join('\n');
-    const parts = [{ text: prompt }]; if(img) parts.push({ inline_data: { mime_type: img[1], data: img[2] } });
+    const parts = [{ text: prompt }];
+    if(crop) parts.push({ inline_data: { mime_type: crop[1], data: crop[2] } });
+    if(img) parts.push({ inline_data: { mime_type: img[1], data: img[2] } });
     const txt = await aiCall(key, parts);
     let arr; try{ arr = JSON.parse(String(txt).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }catch(e){ throw new Error('AI 답을 읽지 못했어요. 한 번 더 눌러 주세요.'); }
     if(!Array.isArray(arr)) arr = (arr && (arr.results || arr.items || arr.answers)) || [];
@@ -1488,6 +1510,27 @@ async function aiGradeBatch({ b, pageImg, rubric, items, onState }){
     if(k + CH < send.length) await new Promise(res => setTimeout(res, 13000));   // 무료 한도(1분 몇 번)를 넘지 않게
   }
   return out;
+}
+
+// 학습지 그림에서 답 칸 위쪽(문제)부터 답 칸까지 잘라내고, 답 칸에 빨간 네모를 그려요
+function cropQuestion(pageImg, b){
+  return new Promise(res => {
+    const im = new Image();
+    im.onload = () => {
+      try{
+        const W = im.naturalWidth, H = im.naturalHeight;
+        const y1 = Math.round(Math.max(0, b.y - 0.3) * H), y2 = Math.round(Math.min(1, b.y + b.h + 0.03) * H);
+        const c = document.createElement('canvas'); c.width = W; c.height = Math.max(1, y2 - y1);
+        const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(im, 0, y1, W, y2 - y1, 0, 0, W, y2 - y1);
+        g.strokeStyle = '#e0302a'; g.lineWidth = Math.max(3, Math.round(W / 220));
+        g.strokeRect(b.x * W, b.y * H - y1, b.w * W, b.h * H);
+        res(c.toDataURL('image/jpeg', 0.85).match(/^data:(image\/[\w+.-]+);base64,(.+)$/));
+      }catch(e){ res(null); }
+    };
+    im.onerror = () => res(null);
+    im.src = pageImg;
+  });
 }
 
 /* ---------- 문항별로 채점하기 ---------- */
@@ -1503,6 +1546,7 @@ async function renderTByQ(){
   const list = Object.entries(subs).filter(([, s]) => s.submitted).sort(([, a], [, c]) => Number(a.number) - Number(c.number));
   if(!qs.length){ app.innerHTML = `<button class="back" id="backBtn">‹ 제출 현황으로</button><div class="card empty">아직 학생이 쓰는 칸이 없어요.</div>`; document.getElementById('backBtn').onclick = () => { state.view = 'tSheet'; render(); }; return; }
   const needs = x => (isManual(x) || isDraw(x)) && list.some(([, s]) => gradeEff(x, (s.answers || {})[x.id], s.marks) === null);
+  const aiWait = x => list.some(([, s]) => (s.ai || {})[x.id] && !(s.marks || {})[x.id]);
   if(!state.qid || !qs.some(x => x.id === state.qid)) state.qid = (qs.find(needs) || qs.find(x => isManual(x) || isDraw(x)) || qs[0]).id;
   const b = qs.find(x => x.id === state.qid), n = qs.indexOf(b) + 1;
   const ar = sheet.pageRatio ? sheet.pageRatio[b.p] || 1.414 : 1.414;
@@ -1511,24 +1555,17 @@ async function renderTByQ(){
     : isDraw(b) ? '🖍️ 자유 그리기 칸 — 선생님이 채점해요.'
     : b.key ? `✅ 자동 채점 칸 (${b.kw ? '키워드' : '정답'}: <b>${esc(b.key)}</b>) — 자동 결과가 틀렸으면 눌러서 바꿔요.`
     : isManual(b) ? '✏️ 선생님이 채점하는 칸이에요.'
-    : '이 칸은 아직 채점하지 않는 칸이에요. 채점 기준을 저장하거나 ○ △ / 를 누르면 채점하는 칸이 돼요.';
-  const canAI = !!aiKey() && !isDrawing(b);
+    : '이 칸은 아직 채점하지 않는 칸이에요. ○ △ / 를 누르면 선생님이 채점하는 칸이 돼요.' + (isEssay(b) ? ' (🤖 AI 자동채점에서 기준을 쓰면 AI가 먼저 채점해 줘요)' : '');
   app.innerHTML = `
     <button class="back" id="backBtn">‹ 제출 현황으로</button>
     <div class="card">
       <h2 style="margin-bottom:4px;">📋 문항별로 채점하기 <span class="muted" style="font-weight:500;">· ${esc(sheet.title)}</span></h2>
       <div class="muted">한 문항씩 모든 학생의 답을 모아 보고 <b>○ 맞음 · △ 부분 정답 · / 틀림</b>을 눌러요. △는 반만 맞힌 것으로 계산해요. 같은 버튼을 한 번 더 누르면 채점이 지워져요.</div>
-      <div class="qtabs">${qs.map((x, i) => `<button type="button" data-q="${x.id}" class="${x.id === b.id ? 'on' : ''}" title="${needs(x) ? '채점 안 한 학생이 있어요' : ''}">${i + 1}번${needs(x) ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
+      <div class="qtabs">${qs.map((x, i) => `<button type="button" data-q="${x.id}" class="${x.id === b.id ? 'on' : ''}" title="${needs(x) ? '채점 안 한 학생이 있어요' : ''}">${i + 1}번${aiWait(x) ? ' 🤖' : ''}${needs(x) ? '<span class="dot"></span>' : ''}</button>`).join('')}</div>
       <div class="qcrop" style="aspect-ratio:${(1 / ((y2 - y1) * ar)).toFixed(4)};"><img src="${pages[b.p]}" alt="" style="margin-top:-${(y1 * ar * 100).toFixed(3)}%;"><div class="hl" style="left:${b.x * 100}%;top:${((b.y - y1) / (y2 - y1) * 100).toFixed(2)}%;width:${b.w * 100}%;height:${(b.h / (y2 - y1) * 100).toFixed(2)}%;"></div></div>
       <div id="qHow" style="margin-top:10px;font-size:14px;">${how()}</div>
-      ${isDrawing(b) ? '' : `<label style="margin-top:12px;">🤖 채점 기준 <span class="muted" style="font-weight:400;">(AI가 이 기준으로 채점해요 · 학생에게는 안 보여요)</span></label>
-      <textarea id="rubric" rows="3" placeholder="예: ○ 모둠 평균을 (합계)÷(모둠 수)로 구하고 답이 5개 / △ 식은 맞지만 계산이 틀림 / / 평균의 뜻을 모름">${esc(b.rubric || '')}</textarea>
-      <div class="row" style="gap:6px;margin-top:6px;">
-        <button class="btn small secondary" id="rbSave">기준 저장</button>
-        ${canAI ? `<button class="btn small" id="aiBtn" style="background:#7c3aed;">🤖 AI로 채점하기</button>` : `<span class="muted" style="font-size:13px;">AI로 채점하려면 학습지 목록 화면 아래 <b>🤖 AI 채점 설정</b>에서 키를 넣어 주세요.</span>`}
-        <button class="btn small secondary" id="aiOk" style="display:none;">🤖 AI 제안 모두 확정</button>
-      </div>
-      <div id="aiState" class="muted" style="margin-top:6px;font-size:13px;"></div>`}
+      <div class="row" style="gap:6px;margin-top:8px;"><button class="btn small secondary" id="aiOk" style="display:none;">🤖 AI 제안 모두 확정</button>${isEssay(b) ? `<button class="btn small secondary" id="goAI">🤖 AI 자동채점으로</button>` : ''}</div>
+      ${b.rubric ? `<div class="muted" style="font-size:13px;margin-top:6px;">🤖 AI 채점 기준: ${esc(b.rubric)}</div>` : ''}
     </div>
     <div class="card"><div class="row"><h2 class="grow" style="font-size:16px;margin:0;">${n}번 답 <span class="muted" style="font-weight:500;">(제출 ${list.length}명)</span></h2><span class="muted" id="qCount"></span></div><div id="qList" style="margin-top:6px;"></div></div>`;
   document.getElementById('backBtn').onclick = () => { state.view = 'tSheet'; render(); };
@@ -1571,31 +1608,8 @@ async function renderTByQ(){
     row.outerHTML = rowHtml(subId, s); updCount(); document.getElementById('qHow').innerHTML = how();
   });
   drawRows();
-  const rb = document.getElementById('rubric');
-  const saveRubric = async () => {
-    const v = rb.value.trim();
-    await R(`sheets/${sid}/boxes/${b.id}/rubric`).set(v || null);
-    b.rubric = v || undefined; if(v) sheet.boxes[b.id].rubric = v; else delete sheet.boxes[b.id].rubric;
-    document.getElementById('qHow').innerHTML = how(); updCount();
-  };
-  if(rb) document.getElementById('rbSave').onclick = async () => { await saveRubric(); showMsg(rb.value.trim() ? '채점 기준을 저장했어요.' : '채점 기준을 지웠어요.'); };
-  const aiBtn = document.getElementById('aiBtn'), aiState = document.getElementById('aiState');
-  if(aiBtn) aiBtn.onclick = async () => {
-    if(!rb.value.trim() && !b.key){ showMsg('먼저 채점 기준을 써 주세요. AI가 그 기준으로 채점해요.'); rb.focus(); return; }
-    const targets = list.filter(([, s]) => !(s.marks || {})[b.id]);
-    if(!targets.length){ showMsg('모든 학생을 이미 선생님이 채점했어요.'); return; }
-    aiBtn.disabled = true;
-    try{
-      if(rb.value.trim() !== (b.rubric || '')) await saveRubric();
-      const res = await aiGradeBatch({ b, pageImg: pages[b.p], rubric: rb.value.trim(), items: targets.map(([id, s]) => ({ id, a: (s.answers || {})[b.id] || '' })), onState: t => { aiState.textContent = t; } });
-      const up = {};
-      res.forEach(r => { up[`${r.id}/ai/${b.id}`] = { g: r.g, why: r.why, at: Date.now() }; subs[r.id].ai = { ...(subs[r.id].ai || {}), [b.id]: { g: r.g, why: r.why } }; });
-      if(res.length) await R(`subs/${sid}`).update(up);
-      drawRows();
-      aiState.innerHTML = res.length ? `🤖 AI가 ${res.length}명을 채점해 봤어요. <b style="color:#6b4fd6;">보라 점선 버튼</b>이 AI 제안이에요. 하나씩 눌러 확정하거나, <b>AI 제안 모두 확정</b>을 눌러요. 확정하기 전에는 점수에 들어가지 않아요.` : 'AI가 채점 결과를 주지 않았어요. 한 번 더 눌러 주세요.';
-    }catch(err){ aiState.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.'); }
-    aiBtn.disabled = false;
-  };
+  const goAI = document.getElementById('goAI');
+  if(goAI) goAI.onclick = () => { state.view = 'tAI'; state.aiq = b.id; render(); };
   const aiOk = document.getElementById('aiOk');
   if(aiOk) aiOk.onclick = async () => {
     const t = list.filter(([, s]) => (s.ai || {})[b.id] && !(s.marks || {})[b.id]);
@@ -1605,6 +1619,126 @@ async function renderTByQ(){
     await R(`subs/${sid}`).update(up);
     drawRows(); showMsg(`AI 제안대로 ${t.length}명을 채점했어요.`);
   };
+
+}
+
+/* ---------- AI 자동채점 (서술형 칸만) ---------- */
+async function aiGradeQ(sid, subs, list, x, pageImg, onState){
+  const targets = list.filter(([, s]) => !(s.marks || {})[x.id]);
+  if(!targets.length) return 0;
+  const res = await aiGradeBatch({ b: x, pageImg, rubric: x.rubric || '', items: targets.map(([id, s]) => ({ id, a: (s.answers || {})[x.id] || '' })), onState });
+  const up = {};
+  res.forEach(r => { up[`${r.id}/ai/${x.id}`] = { g: r.g, why: r.why, at: Date.now() }; subs[r.id].ai = { ...(subs[r.id].ai || {}), [x.id]: { g: r.g, why: r.why } }; });
+  if(res.length) await R(`subs/${sid}`).update(up);
+  return res.length;
+}
+async function renderTAI(){
+  app.innerHTML = `<div class="card loading">불러오는 중...</div>`;
+  const sid = state.sheetId;
+  const [sheetSnap, subsSnap] = await Promise.all([R(`sheets/${sid}`).once('value'), R(`subs/${sid}`).once('value')]);
+  const sheet = sheetSnap.val(), subs = subsSnap.val() || {};
+  if(!sheet){ state.view = 'tHome'; render(); return; }
+  const pages = await loadPages(sid, sheet.pageCount);
+  if(state.view !== 'tAI' || state.sheetId !== sid) return;
+  const all = answerBoxes(sheet.boxes), qs = all.filter(isEssay), num = {}; all.forEach((x, i) => { num[x.id] = i + 1; });
+  const list = Object.entries(subs).filter(([, s]) => s.submitted).sort(([, a], [, c]) => Number(a.number) - Number(c.number));
+  const sugN = x => list.filter(([, s]) => (s.ai || {})[x.id] && !(s.marks || {})[x.id]).length;
+  const markN = x => list.filter(([, s]) => (s.marks || {})[x.id]).length;
+  const hasKey = !!aiKey();
+  const pr = p => (sheet.pageRatio && sheet.pageRatio[p]) || 1.414;
+  app.innerHTML = `
+    <button class="back" id="backBtn">‹ 제출 현황으로</button>
+    <div class="card">
+      <h2 style="margin-bottom:4px;">🤖 AI 자동채점 <span class="muted" style="font-weight:500;">· ${esc(sheet.title)}</span></h2>
+      <div class="muted">학습지에서 <b style="color:#7c3aed;">보라 칸(서술형)</b>을 누르면 그 문제가 크게 보이고, 채점 기준을 쓸 수 있어요. 기준을 쓴 칸은 <b style="color:#16a34a;">초록</b>으로 바뀌어요. 단답형·고르기·선분·그리기 칸(회색)은 정답으로 자동 채점되니까 AI를 쓰지 않아요.</div>
+      ${hasKey ? '' : `<div class="notice" style="margin-top:8px;">이 기기에는 AI 키가 없어요. 기준은 지금 써 둘 수 있고, AI 채점은 학습지 목록 화면 아래 <b>🤖 AI 채점 설정</b>에서 키를 넣은 뒤에 할 수 있어요.</div>`}
+      <div class="row" style="gap:8px;margin-top:10px;">
+        ${hasKey ? `<button class="btn small" id="aiAll" style="background:#7c3aed;">🤖 기준 적은 문항 모두 AI 채점</button>` : ''}
+        <button class="btn small secondary" id="goByQ">📋 답 보고 확정하기</button>
+      </div>
+      <div id="aiAllState" class="muted" style="font-size:13px;margin-top:6px;"></div>
+    </div>
+    <div class="card" style="padding:12px;"><div id="aiPages"></div></div>`;
+  const st = document.getElementById('aiAllState');
+  const summary = () => {
+    if(!qs.length) return '서술형 칸이 없어요. 빈칸 고치기에서 칸 종류를 ✏️ 서술형으로 두면 AI로 채점할 수 있어요.';
+    const w = qs.reduce((a, x) => a + sugN(x), 0);
+    return `서술형 ${qs.length}문항 · 기준 적음 ${qs.filter(x => x.rubric).length}문항 · 제출 ${list.length}명` + (w ? ` · 확정 안 한 AI 제안 ${w}개 → <b>📋 답 보고 확정하기</b>에서 확정해요` : '');
+  };
+  function drawPages(){
+    st.innerHTML = summary();
+    document.getElementById('aiPages').innerHTML = pages.map((src, p) => `<div style="position:relative;margin-bottom:12px;"><img src="${src}" alt="" style="width:100%;display:block;border:1px solid var(--border);border-radius:6px;">${all.filter(x => x.p === p).map(x => {
+      const pos = `left:${x.x * 100}%;top:${x.y * 100}%;width:${x.w * 100}%;height:${x.h * 100}%;`;
+      if(!isEssay(x)) return `<div class="aibox off" style="${pos}"><span>${num[x.id]}번</span></div>`;
+      const k = sugN(x);
+      return `<button type="button" class="aibox${x.rubric ? ' has' : ''}" data-b="${x.id}" style="${pos}" title="눌러서 채점 기준 쓰기"><span>${num[x.id]}번 ${x.rubric ? '✓ 기준' : '기준 쓰기'}${k ? ` · 🤖${k}` : ''}</span></button>`;
+    }).join('')}</div>`).join('');
+    document.querySelectorAll('#aiPages .aibox[data-b]').forEach(el => el.onclick = () => openQ(el.dataset.b));
+  }
+  const saveRub = async (x, v) => {
+    await R(`sheets/${sid}/boxes/${x.id}/rubric`).set(v || null);
+    x.rubric = v || undefined; if(v) sheet.boxes[x.id].rubric = v; else delete sheet.boxes[x.id].rubric;
+  };
+  function openQ(id){
+    const x = qs.find(q => q.id === id); if(!x) return;
+    const ar = pr(x.p), y1 = Math.max(0, x.y - 0.25), y2 = Math.min(1, x.y + x.h + 0.02);
+    const stat = () => `제출 ${list.length}명 · AI 제안(확정 전) ${sugN(x)}명 · 선생님 확정 ${markN(x)}명`;
+    const m = document.createElement('div'); m.className = 'aimodal';
+    m.innerHTML = `<div class="card">
+      <div class="row"><h2 class="grow" style="margin:0;">${num[x.id]}번 문항</h2><button type="button" class="btn small secondary" data-close>닫기 ✕</button></div>
+      <div class="qcrop" style="aspect-ratio:${(1 / ((y2 - y1) * ar)).toFixed(4)};"><img src="${pages[x.p]}" alt="" style="margin-top:-${(y1 * ar * 100).toFixed(3)}%;"><div class="hl" style="left:${x.x * 100}%;top:${((x.y - y1) / (y2 - y1) * 100).toFixed(2)}%;width:${x.w * 100}%;height:${(x.h / (y2 - y1) * 100).toFixed(2)}%;"></div></div>
+      <label style="margin-top:12px;">🤖 채점 기준 <span class="muted" style="font-weight:400;">(AI가 이 기준으로 채점해요 · 학생에게는 안 보여요)</span></label>
+      <textarea id="mRub" rows="4" placeholder="예: 문제: 모둠별 사과 수의 평균 구하기 / ○ (합계)÷5로 평균 5를 구함 / △ 식은 맞지만 계산이 틀림 / / 평균을 못 구함">${esc(x.rubric || '')}</textarea>
+      <div class="muted" style="font-size:12px;margin-top:4px;">○ 맞음 · △ 부분 정답 · / 틀림 기준을 각각 적고, 첫 줄에 문제를 짧게 적어 두면 AI가 더 정확해져요.${x.key ? ` 이 칸의 ${x.kw ? '키워드' : '정답'}(${esc(x.key)})도 AI가 같이 참고해요.` : ''}</div>
+      <div class="row" style="gap:6px;margin-top:8px;">
+        <button type="button" class="btn small secondary" id="mSave">기준 저장</button>
+        ${hasKey ? `<button type="button" class="btn small" id="mAI" style="background:#7c3aed;">🤖 이 문항 AI 채점</button>` : ''}
+        <button type="button" class="btn small secondary" id="mGo">📋 답 보고 확정하기 →</button>
+      </div>
+      <div id="mState" class="muted" style="font-size:13px;margin-top:6px;">${stat()}</div></div>`;
+    document.body.appendChild(m);
+    const ta = m.querySelector('#mRub'), ms = m.querySelector('#mState');
+    const saveIf = async () => { const v = ta.value.trim(); if(v !== (x.rubric || '')) await saveRub(x, v); };
+    const close = async () => { await saveIf(); m.remove(); drawPages(); };
+    m.addEventListener('click', e => { if(e.target === m || e.target.closest('[data-close]')) close(); });
+    m.querySelector('#mSave').onclick = async () => { await saveIf(); showMsg(ta.value.trim() ? '채점 기준을 저장했어요.' : '채점 기준을 지웠어요.'); };
+    m.querySelector('#mGo').onclick = async () => { await saveIf(); m.remove(); state.view = 'tByQ'; state.qid = x.id; render(); };
+    const mAI = m.querySelector('#mAI');
+    if(mAI) mAI.onclick = async () => {
+      if(!ta.value.trim() && !x.key){ showMsg('먼저 채점 기준을 써 주세요. AI가 그 기준으로 채점해요.'); ta.focus(); return; }
+      if(!list.length){ showMsg('아직 제출한 학생이 없어요.'); return; }
+      mAI.disabled = true;
+      try{
+        await saveIf();
+        const n = await aiGradeQ(sid, subs, list, x, pages[x.p], t => { ms.textContent = t; });
+        ms.innerHTML = n ? `🤖 ${n}명을 AI가 채점해 봤어요. <b>📋 답 보고 확정하기</b>를 눌러 확인하고 확정해 주세요. (확정 전에는 점수에 안 들어가요)<br>${stat()}` : `새로 채점할 학생이 없어요. (선생님이 이미 다 채점했어요)<br>${stat()}`;
+      }catch(err){ ms.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.'); }
+      mAI.disabled = false;
+    };
+    setTimeout(() => ta.focus(), 50);
+  }
+  document.getElementById('backBtn').onclick = () => { state.view = 'tSheet'; render(); };
+  document.getElementById('goByQ').onclick = () => { state.view = 'tByQ'; render(); };
+  const aiAll = document.getElementById('aiAll');
+  if(aiAll) aiAll.onclick = async () => {
+    const todo = qs.filter(x => String(x.rubric || '').trim());
+    if(!todo.length){ showMsg('채점 기준을 적어 둔 문항이 없어요. 보라 칸을 눌러 기준을 먼저 적어 주세요.'); return; }
+    if(!list.length){ showMsg('아직 제출한 학생이 없어요.'); return; }
+    aiAll.disabled = true; let done = 0;
+    try{
+      for(const x of todo){
+        if(!list.some(([, s]) => !(s.marks || {})[x.id])) continue;
+        if(done){ st.textContent = `${num[x.id]}번 문항 준비 중... (무료 한도 때문에 잠깐 쉬어요)`; await new Promise(r => setTimeout(r, 13000)); }
+        await aiGradeQ(sid, subs, list, x, pages[x.p], t => { st.textContent = `${num[x.id]}번 문항 · ${t}`; });
+        done++;
+      }
+      drawPages();
+      showMsg(done ? `🤖 ${done}문항을 AI가 채점해 봤어요. 📋 답 보고 확정하기에서 확인하고 확정해 주세요.` : '새로 채점할 학생이 없어요. (선생님이 이미 다 채점했어요)');
+    }catch(err){ drawPages(); st.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.') + (done ? ` (그 전 ${done}문항은 끝났어요)` : ''); }
+    aiAll.disabled = false;
+  };
+  drawPages();
+  if(state.aiq){ const q = state.aiq; state.aiq = null; openQ(q); }
 }
 
 /* ---------- 첨삭하기 ---------- */
@@ -1858,7 +1992,7 @@ function render(){
     else run(renderList);
   } else {
     if(!state.teacherOk) return run(renderLogin);
-    const TV = { tEdit: renderTEdit, tSheet: renderTSheet, tReview: renderTReview, tPrint: renderTPrint, tByQ: renderTByQ };
+    const TV = { tEdit: renderTEdit, tSheet: renderTSheet, tReview: renderTReview, tPrint: renderTPrint, tByQ: renderTByQ, tAI: renderTAI };
     TV[state.view] ? run(TV[state.view]) : run(renderTHome);
   }
 }
