@@ -1523,10 +1523,16 @@ async function aiCall(key, parts){
   throw lastErr || new Error('쓸 수 있는 AI 모델을 찾지 못했어요.');
 }
 // 한 문항의 여러 학생 답을 한 번에 채점해요 (이름·번호는 보내지 않아요)
-async function aiGradeBatch({ b, pageImg, rubric, items, onState }){
+// AI 채점 중에는 탭을 닫거나 새로고침하면 물어봐요 (끝난 묶음은 바로 저장돼요)
+let aiBusy = 0;
+window.addEventListener('beforeunload', e => { if(aiBusy > 0){ e.preventDefault(); e.returnValue = ''; } });
+async function aiGradeBatch(o){ aiBusy++; try{ return await aiGradeBatch0(o); } finally { aiBusy--; } }
+async function aiLevelBatch(o){ aiBusy++; try{ return await aiLevelBatch0(o); } finally { aiBusy--; } }
+async function aiGradeBatch0({ b, pageImg, rubric, items, onState, onChunk }){
   const key = aiKey(); if(!key) throw new Error('AI 키를 먼저 넣어 주세요.');
   const out = [], send = [];
   items.forEach(it => { if(!String(it.a || '').trim()) out.push({ id: it.id, g: 'x', why: '빈칸이에요.' }); else send.push(it); });
+  if(onChunk && out.length) await onChunk(out.slice());
   const img = String(pageImg || '').match(/^data:(image\/[\w+.-]+);base64,(.+)$/);
   const crop = img ? await cropQuestion(pageImg, b) : null;   // 그 문제 부분만 잘라서 (빨간 네모 = 답 칸)
   const pct = v => Math.round(v * 100);
@@ -1555,11 +1561,13 @@ async function aiGradeBatch({ b, pageImg, rubric, items, onState }){
     const txt = await aiCall(key, parts);
     let arr; try{ arr = JSON.parse(String(txt).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }catch(e){ throw new Error('AI 답을 읽지 못했어요. 한 번 더 눌러 주세요.'); }
     if(!Array.isArray(arr)) arr = (arr && (arr.results || arr.items || arr.answers)) || [];
+    const before = out.length;
     arr.forEach(r => {
       const it = chunk[(parseInt(r && r.i, 10) || 0) - 1];
       const g = { o: 'o', h: 'h', x: 'x', '○': 'o', '△': 'h', '/': 'x', 'O': 'o', 'X': 'x' }[String((r && r.g) || '').trim()];
       if(it && g && !out.some(o => o.id === it.id)) out.push({ id: it.id, g, why: String(r.why || '').slice(0, 80) });
     });
+    if(onChunk && out.length > before) await onChunk(out.slice(before));   // 끝난 묶음은 바로 저장
     if(k + CH < send.length) await new Promise(res => setTimeout(res, 13000));   // 무료 한도(1분 몇 번)를 넘지 않게
   }
   return out;
@@ -1677,13 +1685,20 @@ async function renderTByQ(){
 
 /* ---------- AI 자동채점 (서술형 칸만) ---------- */
 async function aiGradeQ(sid, subs, list, x, pageImg, onState){
-  const targets = list.filter(([, s]) => !(s.marks || {})[x.id]);
-  if(!targets.length) return 0;
-  const res = await aiGradeBatch({ b: x, pageImg, rubric: x.rubric || '', items: targets.map(([id, s]) => ({ id, a: (s.answers || {})[x.id] || '' })), onState });
-  const up = {};
-  res.forEach(r => { up[`${r.id}/ai/${x.id}`] = { g: r.g, why: r.why, at: Date.now() }; subs[r.id].ai = { ...(subs[r.id].ai || {}), [x.id]: { g: r.g, why: r.why } }; });
-  if(res.length) await R(`subs/${sid}`).update(up);
-  return res.length;
+  const open = list.filter(([, s]) => !(s.marks || {})[x.id]);
+  if(!open.length) return 0;
+  // 지난번에 끊겼으면 AI 제안이 없는 학생만 이어서 해요 (모두 제안이 있으면 다시 채점할지 물어봐요)
+  let targets = open.filter(([, s]) => !(s.ai || {})[x.id]);
+  if(!targets.length){ if(!confirm('이 문항은 AI 제안이 이미 다 있어요. 기준을 바꿨다면 다시 채점할까요?')) return 0; targets = open; }
+  let n = 0;
+  const save = async res => {
+    const up = {};
+    res.forEach(r => { up[`${r.id}/ai/${x.id}`] = { g: r.g, why: r.why, at: Date.now() }; subs[r.id].ai = { ...(subs[r.id].ai || {}), [x.id]: { g: r.g, why: r.why } }; });
+    if(res.length) await R(`subs/${sid}`).update(up);
+    n += res.length;
+  };
+  await aiGradeBatch({ b: x, pageImg, rubric: x.rubric || '', items: targets.map(([id, s]) => ({ id, a: (s.answers || {})[x.id] || '' })), onState, onChunk: save });
+  return n;
 }
 async function renderTAI(){
   app.innerHTML = `<div class="card loading">불러오는 중...</div>`;
@@ -1767,7 +1782,7 @@ async function renderTAI(){
         await saveIf();
         const n = await aiGradeQ(sid, subs, list, x, pages[x.p], t => { ms.textContent = t; });
         ms.innerHTML = n ? `🤖 ${n}명을 AI가 채점해 봤어요. <b>📋 답 보고 확정하기</b>를 눌러 확인하고 확정해 주세요. (확정 전에는 점수에 안 들어가요)<br>${stat()}` : `새로 채점할 학생이 없어요. (선생님이 이미 다 채점했어요)<br>${stat()}`;
-      }catch(err){ ms.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.'); }
+      }catch(err){ ms.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.') + ' (끝난 학생은 저장됐어요. 다시 누르면 남은 학생만 이어서 해요)'; }
       mAI.disabled = false;
     };
     setTimeout(() => ta.focus(), 50);
@@ -1783,14 +1798,14 @@ async function renderTAI(){
     aiAll.disabled = true; let done = 0;
     try{
       for(const x of todo){
-        if(!list.some(([, s]) => !(s.marks || {})[x.id])) continue;
+        if(!list.some(([, s]) => !(s.marks || {})[x.id] && !(s.ai || {})[x.id])) continue;   // 이미 AI 제안이 다 있는 문항은 건너뛰어요
         if(done){ st.textContent = `${num[x.id]}번 문항 준비 중... (무료 한도 때문에 잠깐 쉬어요)`; await new Promise(r => setTimeout(r, 13000)); }
         await aiGradeQ(sid, subs, list, x, pages[x.p], t => { st.textContent = `${num[x.id]}번 문항 · ${t}`; });
         done++;
       }
       drawPages();
       showMsg(done ? `🤖 ${done}문항을 AI가 채점해 봤어요. 📋 답 보고 확정하기에서 확인하고 확정해 주세요.` : '새로 채점할 학생이 없어요. (선생님이 이미 다 채점했어요)');
-    }catch(err){ drawPages(); st.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.') + (done ? ` (그 전 ${done}문항은 끝났어요)` : ''); }
+    }catch(err){ drawPages(); st.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.') + (done ? ` (그 전 ${done}문항은 끝났어요)` : '') + ' 끝난 학생은 저장됐어요. 다시 누르면 남은 것만 이어서 해요.'; }
     aiAll.disabled = false;
   };
   drawPages();
@@ -1864,19 +1879,28 @@ async function renderTAI(){
       await saveAreas();
       const cur = areasOf(sheet);
       if(!cur.some(a => a.text)){ showMsg('먼저 채점 기준안을 붙여 넣어 주세요.'); return; }
-      const targets = list.filter(([, s]) => cur.some((a, k) => !areaLevel(sheet, s, k)));
-      if(!targets.length){ showMsg('모든 학생의 단계를 이미 정했어요.'); return; }
+      const open = list.filter(([, s]) => cur.some((a, k) => !areaLevel(sheet, s, k)));
+      if(!open.length){ showMsg('모든 학생의 단계를 이미 정했어요.'); return; }
+      // 지난번에 끊겼으면 AI 제안이 없는 학생만 이어서 해요
+      let targets = open.filter(([, s]) => cur.some((a, k) => !areaLevel(sheet, s, k) && !(s.aiLv || {})[a.id]));
+      if(!targets.length){ if(!confirm('단계를 안 정한 학생은 모두 AI 제안이 이미 있어요. 기준을 바꿨다면 다시 채점할까요?')) return; targets = open; }
       const ab = answerBoxes(sheet.boxes), nm = {}; ab.forEach((x, i) => { nm[x.id] = i + 1; });
       const textOf = s => ab.map(x => { const v = (s.answers || {})[x.id] || ''; return `${nm[x.id]}번 칸: ${isDrawing(x) ? (v ? '(그림)' : '(빈칸)') : (String(v).trim() || '(빈칸)')}`; }).join('\n');
       hAI.disabled = true;
       try{
-        const res = await aiLevelBatch({ pages, areas: cur, items: targets.map(([id, s]) => ({ id, a: textOf(s) })), onState: t => { hs.textContent = t; } });
-        const up = {};
-        res.forEach(r => Object.entries(r.res).forEach(([aid, x]) => { up[`${r.id}/aiLv/${aid}`] = { lv: x.lv, why: x.why, at: Date.now() }; subs[r.id].aiLv = { ...(subs[r.id].aiLv || {}), [aid]: { lv: x.lv, why: x.why } }; }));
-        if(res.length) await R(`subs/${sid}`).update(up);
+        let n = 0;
+        const save = async res => {
+          const up = {};
+          res.forEach(r => Object.entries(r.res).forEach(([aid, x]) => { up[`${r.id}/aiLv/${aid}`] = { lv: x.lv, why: x.why, at: Date.now() }; subs[r.id].aiLv = { ...(subs[r.id].aiLv || {}), [aid]: { lv: x.lv, why: x.why } }; }));
+          if(res.length) await R(`subs/${sid}`).update(up);
+          n += res.length;
+        };
+        await aiLevelBatch({ pages, areas: cur, items: targets.map(([id, s]) => ({ id, a: textOf(s) })), onState: t => { hs.textContent = t + ' · 끝난 학생은 바로 저장돼요'; }, onChunk: save });
+        if(!document.getElementById('holiCard')) return;
         drawHoli();
+        const res = { length: n };
         document.getElementById('hState').innerHTML = res.length ? `🤖 ${res.length}명의 단계를 AI가 제안했어요. 보라 점선 단계를 눌러 하나씩 확정하거나 <b>AI 제안 모두 확정</b>을 눌러요. 글이 궁금하면 <b>글 보기</b>를 눌러요.` : 'AI가 결과를 주지 않았어요. 한 번 더 눌러 주세요.';
-      }catch(err){ hs.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.'); hAI.disabled = false; }
+      }catch(err){ drawHoli(); const h2 = document.getElementById('hState'); if(h2) h2.textContent = '⚠️ ' + (err.message || 'AI 채점에 실패했어요.') + ' (끝난 학생은 저장됐어요. 다시 누르면 남은 학생만 이어서 해요)'; }
     };
     const hOk = hc.querySelector('#hOk');
     if(hOk) hOk.onclick = async () => {
@@ -1890,7 +1914,7 @@ async function renderTAI(){
 }
 
 // 논술형: 학생 글 전체를 읽고 영역마다 단계를 골라요 (이름·번호는 보내지 않아요)
-async function aiLevelBatch({ pages, areas, items, onState }){
+async function aiLevelBatch0({ pages, areas, items, onState, onChunk }){
   const key = aiKey(); if(!key) throw new Error('AI 키를 먼저 넣어 주세요.');
   const imgs = (pages || []).slice(0, 3).map(p => String(p || '').match(/^data:(image\/[\w+.-]+);base64,(.+)$/)).filter(Boolean);
   const LVN = { '매우잘함': 'lv4', '잘함': 'lv3', '보통': 'lv2', '노력요함': 'lv1' };
@@ -1914,12 +1938,14 @@ async function aiLevelBatch({ pages, areas, items, onState }){
     const txt = await aiCall(key, parts);
     let arr; try{ arr = JSON.parse(String(txt).trim().replace(/^```(?:json)?\s*|\s*```$/g, '')); }catch(e){ throw new Error('AI 답을 읽지 못했어요. 한 번 더 눌러 주세요.'); }
     if(!Array.isArray(arr)) arr = (arr && (arr.results || arr.items)) || [];
+    const before = out.length;
     arr.forEach(r => {
       const it = chunk[(parseInt(r && r.i, 10) || 0) - 1]; if(!it || out.some(o => o.id === it.id)) return;
       const res = {};
       areas.forEach(a => { const x = r.r && r.r[a.id]; const lv = x && LVN[String(x.lv || '').replace(/\s+/g, '')]; if(lv) res[a.id] = { lv, why: String(x.why || '').slice(0, 160) }; });
       if(Object.keys(res).length) out.push({ id: it.id, res });
     });
+    if(onChunk && out.length > before) await onChunk(out.slice(before));   // 끝난 묶음은 바로 저장
     if(k + CH < items.length) await new Promise(res => setTimeout(res, 13000));
   }
   return out;
