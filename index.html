@@ -1703,16 +1703,16 @@ async function renderTAI(){
     <button class="back" id="backBtn">‹ 제출 현황으로</button>
     <div class="card">
       <h2 style="margin-bottom:4px;">🤖 AI 자동채점 <span class="muted" style="font-weight:500;">· ${esc(sheet.title)}</span></h2>
-      <div class="muted">학습지에서 <b style="color:#7c3aed;">보라 칸(서술형)</b>을 누르면 그 문제가 크게 보이고, 채점 기준을 쓸 수 있어요. 기준을 쓴 칸은 <b style="color:#16a34a;">초록</b>으로 바뀌어요. 단답형·고르기·선분·그리기 칸(회색)은 정답으로 자동 채점되니까 AI를 쓰지 않아요.</div>
+      ${isEval(sheet) ? `<div class="row" style="gap:8px;margin:2px 0 6px;"><span class="badge ${holi(sheet) ? 'wait' : 'ok'}">채점 방법: ${holi(sheet) ? '🤖 글 전체를 보고 단계로 (논술형)' : '✅ 칸마다 채점'}</span><button type="button" class="linkbtn" id="goEdit">바꾸기 (빈칸 고치기)</button></div>` : ''}
+      ${holi(sheet) ? `<div class="muted">이 평가지는 학생 글 전체를 읽고 <b>매우잘함~노력요함</b>을 정해요. 아래 <b>🤖 AI로 단계 채점</b>을 누르고, 제안을 확인해서 확정해요.</div>` : `<div class="muted">학습지에서 <b style="color:#7c3aed;">보라 칸(서술형)</b>을 누르면 그 문제가 크게 보이고, 채점 기준을 쓸 수 있어요. 기준을 쓴 칸은 <b style="color:#16a34a;">초록</b>으로 바뀌어요. 단답형·고르기·선분·그리기 칸(회색)은 정답으로 자동 채점되니까 AI를 쓰지 않아요.</div>`}
       ${hasKey ? '' : `<div class="notice" style="margin-top:8px;">이 기기에는 AI 키가 없어요. 기준은 지금 써 둘 수 있고, AI 채점은 학습지 목록 화면 아래 <b>🤖 AI 채점 설정</b>에서 키를 넣은 뒤에 할 수 있어요.</div>`}
-      <div class="row" style="gap:8px;margin-top:10px;">
+      ${holi(sheet) ? '' : `<div class="row" style="gap:8px;margin-top:10px;">
         ${hasKey ? `<button class="btn small" id="aiAll" style="background:#7c3aed;">🤖 기준 적은 문항 모두 AI 채점</button>` : ''}
         <button class="btn small secondary" id="goByQ">📋 답 보고 확정하기</button>
       </div>
-      <div id="aiAllState" class="muted" style="font-size:13px;margin-top:6px;"></div>
+      <div id="aiAllState" class="muted" style="font-size:13px;margin-top:6px;"></div>`}
     </div>
-    ${isEval(sheet) ? `<div class="card" id="holiCard"></div>` : ''}
-    <div class="card" style="padding:12px;">${isEval(sheet) ? `<h2 style="font-size:16px;">✏️ 칸마다 AI 채점 <span class="muted" style="font-weight:500;font-size:13px;">(○ △ / 로 칸별 채점할 때)</span></h2>` : ''}<div id="aiPages"></div></div>`;
+    ${holi(sheet) ? `<div class="card" id="holiCard"></div>` : `<div class="card" style="padding:12px;"><div id="aiPages"></div></div>`}`;
   const st = document.getElementById('aiAllState');
   const summary = () => {
     if(!qs.length) return '서술형 칸이 없어요. 빈칸 고치기에서 칸 종류를 ✏️ 서술형으로 두면 AI로 채점할 수 있어요.';
@@ -1720,6 +1720,7 @@ async function renderTAI(){
     return `서술형 ${qs.length}문항 · 기준 적음 ${qs.filter(x => x.rubric).length}문항 · 제출 ${list.length}명` + (w ? ` · 확정 안 한 AI 제안 ${w}개 → <b>📋 답 보고 확정하기</b>에서 확정해요` : '');
   };
   function drawPages(){
+    if(!st || !document.getElementById('aiPages')) return;
     st.innerHTML = summary();
     document.getElementById('aiPages').innerHTML = pages.map((src, p) => `<div style="position:relative;margin-bottom:12px;"><img src="${src}" alt="" style="width:100%;display:block;border:1px solid var(--border);border-radius:6px;">${all.filter(x => x.p === p).map(x => {
       const pos = `left:${x.x * 100}%;top:${x.y * 100}%;width:${x.w * 100}%;height:${x.h * 100}%;`;
@@ -1772,7 +1773,8 @@ async function renderTAI(){
     setTimeout(() => ta.focus(), 50);
   }
   document.getElementById('backBtn').onclick = () => { state.view = 'tSheet'; render(); };
-  document.getElementById('goByQ').onclick = () => { state.view = 'tByQ'; render(); };
+  const gbq = document.getElementById('goByQ'); if(gbq) gbq.onclick = () => { state.view = 'tByQ'; render(); };
+  const ge = document.getElementById('goEdit'); if(ge) ge.onclick = () => { state.view = 'tEdit'; render(); };
   const aiAll = document.getElementById('aiAll');
   if(aiAll) aiAll.onclick = async () => {
     const todo = qs.filter(x => String(x.rubric || '').trim());
@@ -1792,7 +1794,7 @@ async function renderTAI(){
     aiAll.disabled = false;
   };
   drawPages();
-  if(isEval(sheet)) drawHoli();
+  if(holi(sheet)) drawHoli();
   if(state.aiq){ const q = state.aiq; state.aiq = null; openQ(q); }
 
   // ---- 논술형: 글 전체를 보고 영역마다 단계 정하기 ----
@@ -1840,7 +1842,7 @@ async function renderTAI(){
       cur.push({ id: 'a' + n, name: `영역 ${cur.length + 1}`, text: '' }); await saveAreas(cur); drawHoli();
     };
     hc.querySelectorAll('.hDel').forEach(b => b.onclick = async () => { const k = +b.closest('[data-area]').dataset.area; const cur = readAreas(); cur.splice(k, 1); await saveAreas(cur); drawHoli(); });
-    hc.querySelector('#hOff').onclick = async () => { await R(`sheets/${sid}/holistic`).set(null); sheet.holistic = false; drawHoli(); showMsg('맞힌 비율로 단계를 정하는 방식으로 돌아갔어요.'); };
+    hc.querySelector('#hOff').onclick = async () => { await R(`sheets/${sid}/holistic`).set(null); sheet.holistic = false; showMsg('칸마다 채점하는 방식으로 바꿨어요.'); render(); };
     // 학생 목록
     const hl = hc.querySelector('#hList');
     const rowH = (id, s) => `<div class="hrow" data-sub="${id}"><div class="who" style="font-weight:700;font-size:14px;">${esc(s.number)}번<br><span class="muted" style="font-weight:500;">${esc(s.name)}</span></div><div>${as.map((a, k) => {
