@@ -99,7 +99,7 @@
   .box .mark.no{background:var(--red);}
   .box.wrong .ans{background:rgba(214,69,65,.10);}
   /* 빨간 펜 채점 표시 */
-  .box .pen{position:absolute;left:calc(-5% - 5px);top:calc(-12% - 5px);width:calc(110% + 10px);height:calc(124% + 10px);pointer-events:none;z-index:2;overflow:visible;}
+  .box .pen{position:absolute;left:calc(-1.5% - 8px);top:calc(-12% - 5px);width:calc(103% + 16px);height:calc(124% + 10px);pointer-events:none;z-index:2;overflow:visible;}
   .box .pen path{fill:none;stroke:#e0302a;stroke-width:3.4;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke;opacity:.88;}
   .page .score{position:absolute;right:3%;top:1.2%;z-index:4;pointer-events:none;font-family:var(--ans-font);color:#e0302a;font-weight:700;font-size:clamp(22px,5vw,42px);line-height:1.1;padding:.12em .5em;border:3px solid #e0302a;border-radius:50%;transform:rotate(-8deg);background:rgba(255,255,255,.8);}
   .page .score small{font-size:.6em;}
@@ -471,9 +471,9 @@ const hasGrade = b => !!b && !isLv(b) && (!!b.key || isDraw(b) || isManual(b) ||
 
 /* ---------------- 고르기 칸 ---------------- */
 // 빨간 펜: 맞으면 동그라미, 틀리면 빗금
-const PEN_O = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M89 84 C78 93 63 98 48 98 C24 98 4 82 4 57 C4 28 24 4 52 4 C80 4 97 18 97 40 C97 58 95 72 93 84 L91.5 95"/></svg>`;
-const PEN_X = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M12 90 L88 10"/></svg>`;
-const PEN_T = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><path d="M50 8 L92 90 L8 90 Z"/></svg>`;
+const PEN_O = `<svg class="pen" viewBox="0 0 130 100" preserveAspectRatio="xMinYMid meet"><path d="M115.7 84 C101.4 93 81.9 98 62.4 98 C31.2 98 5.2 82 5.2 57 C5.2 28 31.2 4 67.6 4 C104 4 126.1 18 126.1 40 C126.1 58 123.5 72 120.9 84 L119 95"/></svg>`;
+const PEN_X = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="xMinYMid meet"><path d="M2 24 C22 40 42 66 60 93 C70 60 84 22 100 -8"/></svg>`;
+const PEN_T = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="xMinYMid meet"><path d="M50 8 L92 90 L8 90 Z"/></svg>`;
 const PEN_V = `<svg class="pen" viewBox="0 0 100 100" preserveAspectRatio="xMidYMid meet"><path d="M16 50 L42 80 L90 12"/></svg>`;
 // 평가 칸 (매우잘함·잘함·보통·노력요함)
 const LV_NAME = { lv4:'매우잘함', lv3:'잘함', lv2:'보통', lv1:'노력요함' };
